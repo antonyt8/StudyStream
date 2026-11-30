@@ -18,7 +18,13 @@ import { ScanProgress, DashboardStats } from './types';
 export default function App() {
   const [activePage, setActivePage] = useState<ActivePage>('dashboard');
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
-  const [activeLesson, setActiveLesson] = useState<{ courseId: string; lessonId: string; initialTime?: number } | null>(null);
+  const [activeLesson, setActiveLesson] = useState<{
+    courseId: string;
+    lessonId: string;
+    initialTime?: number;
+    openSplit?: boolean;
+    pdfId?: string;
+  } | null>(null);
 
   // Global search & stats
   const [searchQuery, setSearchQuery] = useState('');
@@ -97,8 +103,19 @@ export default function App() {
     }
   };
 
-  const handleOpenPlayer = (courseId: string, lessonId: string, initialTime?: number) => {
-    setActiveLesson({ courseId, lessonId, initialTime });
+  const handleOpenPlayer = (
+    courseId: string,
+    lessonId: string,
+    initialTime?: number,
+    options?: { openSplit?: boolean; pdfId?: string }
+  ) => {
+    setActiveLesson({
+      courseId,
+      lessonId,
+      initialTime,
+      openSplit: options?.openSplit,
+      pdfId: options?.pdfId
+    });
   };
 
   const handleClosePlayer = () => {
@@ -113,6 +130,8 @@ export default function App() {
         courseId={activeLesson.courseId}
         lessonId={activeLesson.lessonId}
         initialTime={activeLesson.initialTime}
+        initialSplitView={activeLesson.openSplit}
+        initialPdfId={activeLesson.pdfId}
         onBack={handleClosePlayer}
         onSelectLesson={(cId, lId) => setActiveLesson({ courseId: cId, lessonId: lId })}
       />

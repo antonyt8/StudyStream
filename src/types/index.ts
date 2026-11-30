@@ -34,6 +34,7 @@ export interface Course {
   status: CourseStatus;
   is_favorite: number;
   root_folder: string;
+  pdf_password?: string;
   created_at: string;
   updated_at: string;
   // Computed / aggregated fields
@@ -258,6 +259,12 @@ export interface AppSettings {
   telegramApiId?: string;
   telegramApiHash?: string;
   telegramSession?: string;
+}
+
+export interface PdfUnlockStatus {
+  available: boolean;
+  engine?: 'qpdf' | 'pypdf';
+  message: string;
 }
 
 export interface TelegramDialogInfo {

@@ -98,6 +98,13 @@ export class DatabaseService {
       // Column already exists
     }
 
+    // Ensure pdf_password column exists for courses
+    try {
+      this.db.run(`ALTER TABLE courses ADD COLUMN pdf_password TEXT;`);
+    } catch {
+      // Column already exists
+    }
+
     // Clean up duplicate or orphaned sources
     try {
       this.db.run(`

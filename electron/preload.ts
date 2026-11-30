@@ -25,6 +25,15 @@ const api = {
   deleteCourse: (id: string) => ipcRenderer.invoke('courses:delete', id),
   resetCourseProgress: (id: string) => ipcRenderer.invoke('courses:reset-progress', id),
   globalSearch: (query: string) => ipcRenderer.invoke('courses:global-search', query),
+  getPdfUnlockStatus: () => ipcRenderer.invoke('courses:pdf-unlock-status'),
+  installPdfUnlockEngine: () => ipcRenderer.invoke('courses:pdf-unlock-install'),
+  unlockCoursePdfs: (data: { courseId: string; password: string }) =>
+    ipcRenderer.invoke('courses:unlock-pdfs', data),
+  onUnlockPdfsProgress: (callback: (data: any) => void) => {
+    const handler = (_: any, data: any) => callback(data);
+    ipcRenderer.on('courses:unlock-pdfs-progress', handler);
+    return () => ipcRenderer.removeListener('courses:unlock-pdfs-progress', handler);
+  },
 
   // Playback
   getPlaybackUrl: (lessonId: string) => ipcRenderer.invoke('playback:get-url', lessonId),

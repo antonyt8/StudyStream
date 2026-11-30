@@ -20,7 +20,7 @@ export class CoursesRepository {
       SELECT 
         c.id, c.source_id, c.title, c.description, c.instructor, 
         c.category_id, c.cover_path, c.total_duration_seconds, 
-        c.status, c.is_favorite, c.root_folder, c.created_at, c.updated_at,
+        c.status, c.is_favorite, c.root_folder, c.pdf_password, c.created_at, c.updated_at,
         s.name AS source_name, s.source_type,
         cat.name AS category_name,
         COUNT(DISTINCT l.id) AS total_lessons,
@@ -221,6 +221,7 @@ export class CoursesRepository {
     if (updates.category_id !== undefined) { fields.push('category_id = ?'); params.push(updates.category_id); }
     if (updates.cover_path !== undefined) { fields.push('cover_path = ?'); params.push(updates.cover_path); }
     if (updates.status !== undefined) { fields.push('status = ?'); params.push(updates.status); }
+    if (updates.pdf_password !== undefined) { fields.push('pdf_password = ?'); params.push(updates.pdf_password || null); }
 
     if (fields.length > 0) {
       fields.push('updated_at = ?');

@@ -1,8 +1,10 @@
-import { ipcMain } from 'electron';
+import { ipcMain, BrowserWindow } from 'electron';
 import { CoursesRepository, CourseFilter } from '../database/repositories/courses.repo';
+import { PdfUnlockService } from '../services/pdf-unlock.service';
 
-export function registerCoursesIpc(): void {
+export function registerCoursesIpc(mainWindow?: BrowserWindow): void {
   const coursesRepo = new CoursesRepository();
+  const pdfUnlock = PdfUnlockService.getInstance();
 
   ipcMain.handle('courses:list', async (_, filter?: CourseFilter) => {
     return coursesRepo.list(filter || {});
@@ -33,5 +35,24 @@ export function registerCoursesIpc(): void {
 
   ipcMain.handle('courses:global-search', async (_, query: string) => {
     return coursesRepo.globalSearch(query);
+  });
+
+  ipcMain.handle('courses:pdf-unlock-status', async () => {
+    return pdfUnlock.getStatus();
+  });
+
+  ipcMain.handle('courses:pdf-unlock-install', async () => {
+    return pdfUnlock.installEngine();
+  });
+
+  ipcMain.handle('courses:unlock-pdfs', async (_, data: { courseId: string; password: string }) => {
+    if (!data?.courseId || !data?.password) {
+      throw new Error('Curso e senha dos PDFs são obrigatórios');
+    }
+    return pdfUnlock.unlockCoursePdfs(data.courseId, data.password, (progress) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('courses:unlock-pdfs-progress', { courseId: data.courseId, ...progress });
+      }
+    });
   });
 }

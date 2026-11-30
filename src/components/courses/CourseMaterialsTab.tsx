@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { CourseMaterial } from '../../types';
+import React, { useEffect, useMemo, useState } from 'react';
+import { CourseMaterial, PdfUnlockStatus } from '../../types';
 import {
   FileText,
   FolderArchive,
@@ -10,25 +10,59 @@ import {
   ExternalLink,
   Loader2,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  KeyRound,
+  LockOpen,
+  Eye,
+  CheckCircle2,
+  AlertCircle,
+  DownloadCloud
 } from 'lucide-react';
 
 interface CourseMaterialsTabProps {
+  courseId: string;
+  coursePdfPassword?: string;
   materials: CourseMaterial[];
   openingPath: string | null;
   onOpenMaterial: (filePath: string) => void;
+  onCourseUpdated?: () => void;
 }
 
 export const CourseMaterialsTab: React.FC<CourseMaterialsTabProps> = ({
+  courseId,
+  coursePdfPassword,
   materials,
   openingPath,
-  onOpenMaterial
+  onOpenMaterial,
+  onCourseUpdated
 }) => {
   const [materialSearch, setMaterialSearch] = useState('');
   const [materialTypeFilter, setMaterialTypeFilter] = useState<'all' | 'pdf' | 'zip' | 'other'>('all');
   const [materialViewMode, setMaterialViewMode] = useState<'list' | 'grid'>('list');
   const [materialPage, setMaterialPage] = useState(1);
   const materialsPerPage = 24;
+
+  // Integrated PDF preview modal
+  const [previewPdf, setPreviewPdf] = useState<{ title: string; url: string } | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+
+  // Batch PDF Password Unlock modal
+  const [isUnlockOpen, setIsUnlockOpen] = useState(false);
+  const [unlockStatus, setUnlockStatus] = useState<PdfUnlockStatus | null>(null);
+  const [pdfPassword, setPdfPassword] = useState(coursePdfPassword || '');
+  const [unlocking, setUnlocking] = useState(false);
+  const [installingEngine, setInstallingEngine] = useState(false);
+  const [unlockProgressText, setUnlockProgressText] = useState('');
+  const [unlockResult, setUnlockResult] = useState<{ ok: boolean; message: string } | null>(null);
+
+  useEffect(() => {
+    setPdfPassword(coursePdfPassword || '');
+  }, [coursePdfPassword]);
+
+  useEffect(() => {
+    if (!isUnlockOpen || !window.api?.getPdfUnlockStatus) return;
+    window.api.getPdfUnlockStatus().then(setUnlockStatus).catch(() => {});
+  }, [isUnlockOpen]);
 
   const pdfCount = useMemo(() => materials.filter((m) => m.file_type === 'pdf').length, [materials]);
   const zipCount = useMemo(() => materials.filter((m) => m.file_type === 'zip').length, [materials]);
@@ -66,6 +100,52 @@ export const CourseMaterialsTab: React.FC<CourseMaterialsTabProps> = ({
     if (type === 'pdf') return <FileText className="w-5 h-5 text-rose-400 shrink-0" />;
     if (type === 'zip') return <FolderArchive className="w-5 h-5 text-amber-400 shrink-0" />;
     return <FileText className="w-5 h-5 text-primary-400 shrink-0" />;
+  };
+
+  const handlePreviewPdf = async (mat: CourseMaterial, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!window.api?.getMaterialUrl) return;
+    setPreviewLoading(true);
+    try {
+      const res = await window.api.getMaterialUrl(mat.id);
+      if (res.url) {
+        setPreviewPdf({ title: mat.title, url: res.url });
+      } else {
+        alert(res.error || 'Não foi possível carregar o PDF no leitor interno.');
+      }
+    } catch (err: any) {
+      alert(err?.message || 'Erro ao abrir PDF');
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const handleRunUnlock = async () => {
+    if (!window.api?.unlockCoursePdfs || !pdfPassword.trim()) return;
+    setUnlocking(true);
+    setUnlockResult(null);
+    setUnlockProgressText('Iniciando remoção de senha...');
+    const unsub = window.api.onUnlockPdfsProgress?.((p) => {
+      if (p.courseId === courseId) {
+        setUnlockProgressText(`Desbloqueando ${p.current}/${p.total}: ${p.title}`);
+      }
+    });
+    try {
+      const res = await window.api.unlockCoursePdfs({ courseId, password: pdfPassword.trim() });
+      setUnlockResult({
+        ok: res.unlockedCount > 0,
+        message: `${res.unlockedCount} de ${res.total} PDFs desbloqueados em "${res.outputDir}"!${
+          res.failedCount > 0 ? ` (${res.failedCount} falharam: ${res.errors[0] || ''})` : ''
+        }`
+      });
+      if (onCourseUpdated) onCourseUpdated();
+    } catch (err: any) {
+      setUnlockResult({ ok: false, message: err?.message || 'Erro ao desbloquear PDFs' });
+    } finally {
+      if (unsub) unsub();
+      setUnlocking(false);
+      setUnlockProgressText('');
+    }
   };
 
   if (materials.length === 0) {
@@ -110,6 +190,18 @@ export const CourseMaterialsTab: React.FC<CourseMaterialsTabProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 justify-between md:justify-end">
+          {pdfCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setIsUnlockOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-xs font-semibold transition-colors"
+              title="Definir senha padrão dos PDFs deste curso ou remover senha de todos em lote"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>{coursePdfPassword ? 'Senha Salva / Desbloquear' : 'Tirar Senha dos PDFs'}</span>
+            </button>
+          )}
+
           <div className="flex items-center gap-1 bg-background p-1 rounded-lg border border-border/60 text-xs">
             <button
               onClick={() => {
@@ -226,21 +318,36 @@ export const CourseMaterialsTab: React.FC<CourseMaterialsTabProps> = ({
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenMaterial(mat.file_path);
-                }}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-background border border-border group-hover:border-primary-500 text-xs font-semibold text-slate-300 group-hover:text-white transition-colors shrink-0"
-              >
-                {openingPath === mat.file_path ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-accent-cyan" />
-                ) : (
-                  <ExternalLink className="w-3.5 h-3.5 text-primary-400 group-hover:text-white" />
+              <div className="flex items-center gap-2 shrink-0">
+                {mat.file_type === 'pdf' && (
+                  <button
+                    type="button"
+                    onClick={(e) => handlePreviewPdf(mat, e)}
+                    disabled={previewLoading}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-600 border border-rose-500/30 text-xs font-semibold text-rose-300 hover:text-white transition-colors"
+                    title="Ler PDF aqui no StudyStream"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Ler Aqui</span>
+                  </button>
                 )}
-                <span className="hidden sm:inline">Abrir</span>
-              </button>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenMaterial(mat.file_path);
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-background border border-border group-hover:border-primary-500 text-xs font-semibold text-slate-300 group-hover:text-white transition-colors"
+                >
+                  {openingPath === mat.file_path ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-accent-cyan" />
+                  ) : (
+                    <ExternalLink className="w-3.5 h-3.5 text-primary-400 group-hover:text-white" />
+                  )}
+                  <span className="hidden sm:inline">Abrir</span>
+                </button>
+              </div>
             </div>
           ))}
         </div>
@@ -266,12 +373,24 @@ export const CourseMaterialsTab: React.FC<CourseMaterialsTabProps> = ({
                 </div>
               </div>
 
-              <div className="p-1.5 rounded-lg text-slate-400 group-hover:text-white group-hover:bg-primary-600 transition-colors shrink-0">
-                {openingPath === mat.file_path ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-accent-cyan" />
-                ) : (
-                  <ExternalLink className="w-3.5 h-3.5" />
+              <div className="flex items-center gap-1 shrink-0">
+                {mat.file_type === 'pdf' && (
+                  <button
+                    type="button"
+                    onClick={(e) => handlePreviewPdf(mat, e)}
+                    className="p-1.5 rounded-lg text-rose-400 hover:text-white hover:bg-rose-600 transition-colors"
+                    title="Ler PDF aqui"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                  </button>
                 )}
+                <div className="p-1.5 rounded-lg text-slate-400 group-hover:text-white group-hover:bg-primary-600 transition-colors">
+                  {openingPath === mat.file_path ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-accent-cyan" />
+                  ) : (
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  )}
+                </div>
               </div>
             </div>
           ))}
@@ -307,6 +426,123 @@ export const CourseMaterialsTab: React.FC<CourseMaterialsTabProps> = ({
               <span>Próxima</span>
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Batch Unlock PDFs Modal */}
+      {isUnlockOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-background-surface border border-border rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <LockOpen className="w-4 h-4 text-amber-400" />
+                <span>Remover Senha dos PDFs do Curso ({pdfCount})</span>
+              </h3>
+              <button onClick={() => setIsUnlockOpen(false)} className="text-slate-400 hover:text-white">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Informe a senha única usada pelos PDFs deste curso (ex: seu CPF). O StudyStream salva a senha no curso para abrir automaticamente no Split Screen e permite gerar cópias locais sem senha em lote.
+            </p>
+
+            {unlockStatus && !unlockStatus.available && (
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2">
+                <p className="text-xs text-amber-300">{unlockStatus.message}</p>
+                <button
+                  type="button"
+                  disabled={installingEngine}
+                  onClick={async () => {
+                    if (!window.api?.installPdfUnlockEngine) return;
+                    setInstallingEngine(true);
+                    try {
+                      const res = await window.api.installPdfUnlockEngine();
+                      setUnlockResult({ ok: res.success, message: res.message });
+                      const st = await window.api.getPdfUnlockStatus();
+                      setUnlockStatus(st);
+                    } finally {
+                      setInstallingEngine(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5"
+                >
+                  {installingEngine ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <DownloadCloud className="w-3.5 h-3.5" />}
+                  <span>Instalar Motor PDF (pypdf)</span>
+                </button>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">Senha dos PDFs deste Curso</label>
+              <input
+                type="password"
+                placeholder="Digite a senha (ex: CPF ou senha do cursinho)"
+                value={pdfPassword}
+                onChange={(e) => setPdfPassword(e.target.value)}
+                className="w-full bg-background border border-border rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
+              />
+            </div>
+
+            {unlockProgressText && (
+              <div className="p-2.5 rounded-lg bg-background border border-border text-xs text-amber-300 flex items-center gap-2">
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                <span className="truncate">{unlockProgressText}</span>
+              </div>
+            )}
+
+            {unlockResult && (
+              <div className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${unlockResult.ok ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-300' : 'bg-rose-500/10 border-rose-500/20 text-rose-300'}`}>
+                {unlockResult.ok ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+                <span>{unlockResult.message}</span>
+              </div>
+            )}
+
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  await window.api?.updateCourse(courseId, { pdf_password: pdfPassword.trim() });
+                  setUnlockResult({ ok: true, message: 'Senha salva no curso! Ao abrir PDFs no Split Screen ou "Ler Aqui", ela será aplicada automaticamente.' });
+                  if (onCourseUpdated) onCourseUpdated();
+                }}
+                disabled={!pdfPassword.trim()}
+                className="px-3.5 py-2 rounded-lg bg-background-elevated border border-border text-xs font-semibold text-slate-200 hover:text-white disabled:opacity-40"
+              >
+                Apenas Salvar Senha
+              </button>
+              <button
+                type="button"
+                disabled={unlocking || !pdfPassword.trim() || !unlockStatus?.available}
+                onClick={handleRunUnlock}
+                className="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-xs font-semibold text-white flex items-center gap-1.5"
+              >
+                {unlocking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LockOpen className="w-3.5 h-3.5" />}
+                <span>{unlocking ? 'Desbloqueando...' : 'Tirar Senha de Todos'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Integrated PDF Reader Modal */}
+      {previewPdf && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex flex-col p-4">
+          <div className="bg-background-surface border border-border rounded-2xl flex-1 flex flex-col overflow-hidden shadow-2xl">
+            <div className="h-12 px-4 border-b border-border flex items-center justify-between bg-background-subtle">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileText className="w-4 h-4 text-rose-400 shrink-0" />
+                <span className="text-xs font-bold text-white truncate">{previewPdf.title}</span>
+              </div>
+              <button
+                onClick={() => setPreviewPdf(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <iframe src={previewPdf.url} title={previewPdf.title} className="flex-1 w-full h-full border-0 bg-slate-900" />
           </div>
         </div>
       )}

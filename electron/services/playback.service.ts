@@ -2,13 +2,15 @@ import http from 'node:http';
 import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { shell } from 'electron';
+import { shell, app } from 'electron';
 import { PathSecurity } from '../security/path-validation';
 import { SourcesRepository } from '../database/repositories/sources.repo';
 import { RcloneService } from './rclone.service';
 import { TelegramService } from './telegram.service';
+import { PdfUnlockService } from './pdf-unlock.service';
 import { SettingsRepository } from '../database/repositories/settings.repo';
 
 export function parsePlaybackRange(value: string | undefined, fileSize: number): { start: number; end: number } | null {
@@ -170,11 +172,12 @@ export class PlaybackService {
         const sources = this.sourcesRepo.list();
         const allowedRoots = sources.filter(s => s.source_type === 'local').map(s => s.root_path);
         
-        // Also allow default download folder if configured
+        // Also allow default download folder and unlocked PDF cache folder
         const settings = this.settingsRepo.getAll();
         allowedRoots.push(
           settings.defaultDownloadPath ||
-          path.join(process.env.USERPROFILE || process.cwd(), 'Downloads', 'StudyStream')
+          path.join(process.env.USERPROFILE || process.cwd(), 'Downloads', 'StudyStream'),
+          path.join(app?.getPath('temp') || os.tmpdir(), 'StudyStream_Unlocked')
         );
 
         if (!PathSecurity.isPathWithinRoots(decodedPath, allowedRoots)) {
@@ -451,11 +454,37 @@ export class PlaybackService {
    * Generates a streaming/viewable URL for a course material (PDF, etc.)
    */
   public async getMaterialUrl(params: {
+    materialId?: string;
     sourceType: 'local' | 'gdrive' | 'telegram';
     filePath: string;
     sourceRoot: string;
+    pdfPassword?: string;
   }): Promise<{ url: string; error?: string }> {
     try {
+      // If course has a PDF password and unlock engine is available, serve decrypted temp PDF
+      if (params.pdfPassword && params.materialId) {
+        const unlockSvc = PdfUnlockService.getInstance();
+        if (unlockSvc.getStatus().available) {
+          try {
+            const unlockedPath = await unlockSvc.getOrCreateUnlockedTempPdf(
+              params.materialId,
+              params.filePath,
+              params.sourceType,
+              params.pdfPassword
+            );
+            const encoded = encodeURIComponent(unlockedPath);
+            const token = crypto.randomBytes(24).toString('hex');
+            this.playbackTokens.set(token, Date.now() + 60 * 60 * 1000);
+            this.prunePlaybackTokens();
+            return {
+              url: `http://127.0.0.1:${this.localServerPort}/material?file=${encoded}&token=${token}`
+            };
+          } catch (unlockErr) {
+            console.warn('On-the-fly PDF unlock notice:', unlockErr);
+          }
+        }
+      }
+
       if ((params.sourceType === 'telegram' || params.filePath.startsWith('tg://'))) {
         const match = params.filePath.match(/^tg:\/\/([^/]+)\/(\d+)$/);
         if (!match) return { url: '', error: 'Caminho Telegram inválido' };

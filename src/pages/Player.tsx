@@ -46,6 +46,8 @@ interface PlayerProps {
   courseId: string;
   lessonId: string;
   initialTime?: number;
+  initialSplitView?: boolean;
+  initialPdfId?: string;
   onBack: () => void;
   onSelectLesson: (courseId: string, lessonId: string) => void;
 }
@@ -54,6 +56,8 @@ export const Player: React.FC<PlayerProps> = ({
   courseId,
   lessonId,
   initialTime,
+  initialSplitView,
+  initialPdfId,
   onBack,
   onSelectLesson
 }) => {
@@ -83,8 +87,9 @@ export const Player: React.FC<PlayerProps> = ({
   const presenceNodeRef = useRef<BiquadFilterNode | null>(null);
 
   // Split Screen PDF Viewer state
-  const [isSplitView, setIsSplitView] = useState<boolean>(false);
-  const [selectedPdfId, setSelectedPdfId] = useState<string>('');
+  const [isSplitView, setIsSplitView] = useState<boolean>(Boolean(initialSplitView));
+  const [pdfScope, setPdfScope] = useState<'module' | 'all'>('module');
+  const [selectedPdfId, setSelectedPdfId] = useState<string>(initialPdfId || '');
   const [pdfPage, setPdfPage] = useState<number>(1);
   const [splitWidthPct, setSplitWidthPct] = useState<number>(() => {
     const saved = parseInt(localStorage.getItem('studystream_split_width') || '45', 10);
@@ -105,7 +110,7 @@ export const Player: React.FC<PlayerProps> = ({
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [controlsVisible, setControlsVisible] = useState<boolean>(true);
-  const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
+  const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(!initialSplitView);
   const [isPlaybackSettingsOpen, setIsPlaybackSettingsOpen] = useState<boolean>(false);
   const [isPictureInPicture, setIsPictureInPicture] = useState<boolean>(false);
 
@@ -389,44 +394,68 @@ export const Player: React.FC<PlayerProps> = ({
     }
   }, [volumeBoost, vocalClarity, ensureAudioPipeline]);
 
-  // Available PDFs for Split Screen Viewer (prioritize current module PDFs first)
-  const pdfMaterials = useMemo(() => {
-    const allMats = (courseData?.materials || []).filter(m => m.file_type === 'pdf');
-    let activeModId = '';
+  // Available PDFs for Split Screen Viewer (scoped per module or whole course)
+  const activeModId = useMemo(() => {
     for (const mod of courseData?.modules || []) {
       if (mod.lessons?.some(l => l.id === lessonId)) {
-        activeModId = mod.id;
-        break;
+        return mod.id;
       }
     }
+    return '';
+  }, [courseData, lessonId]);
+
+  const allPdfMaterials = useMemo(() => {
+    const allMats = (courseData?.materials || []).filter(m => m.file_type === 'pdf');
     return [...allMats].sort((a, b) => {
       const aMatch = a.module_id === activeModId ? 0 : 1;
       const bMatch = b.module_id === activeModId ? 0 : 1;
       if (aMatch !== bMatch) return aMatch - bMatch;
       return a.title.localeCompare(b.title);
     });
-  }, [courseData, lessonId]);
+  }, [courseData, activeModId]);
+
+  const modulePdfMaterials = useMemo(() => {
+    if (!activeModId) return [];
+    return allPdfMaterials.filter(m => m.module_id === activeModId);
+  }, [allPdfMaterials, activeModId]);
+
+  const pdfMaterials = useMemo(() => {
+    if (pdfScope === 'module' && modulePdfMaterials.length > 0) {
+      return modulePdfMaterials;
+    }
+    return allPdfMaterials;
+  }, [pdfScope, modulePdfMaterials, allPdfMaterials]);
 
   useEffect(() => {
+    if (initialPdfId) {
+      setSelectedPdfId(initialPdfId);
+      return;
+    }
+    const storageKey = activeModId
+      ? `studystream_split_mod_${courseId}_${activeModId}`
+      : `studystream_split_pdf_${lessonId}`;
     try {
-      const saved = localStorage.getItem(`studystream_split_pdf_${lessonId}`);
+      const saved = localStorage.getItem(storageKey);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed.pdfId) setSelectedPdfId(parsed.pdfId);
         if (parsed.page) setPdfPage(Math.max(1, Number(parsed.page)));
       } else {
+        setSelectedPdfId(modulePdfMaterials[0]?.id || allPdfMaterials[0]?.id || '');
         setPdfPage(1);
       }
     } catch {
       setPdfPage(1);
     }
-  }, [lessonId]);
+  }, [courseId, activeModId, lessonId, initialPdfId, modulePdfMaterials, allPdfMaterials]);
 
   useEffect(() => {
-    if (selectedPdfId) {
-      localStorage.setItem(`studystream_split_pdf_${lessonId}`, JSON.stringify({ pdfId: selectedPdfId, page: pdfPage }));
-    }
-  }, [lessonId, selectedPdfId, pdfPage]);
+    if (!selectedPdfId) return;
+    const storageKey = activeModId
+      ? `studystream_split_mod_${courseId}_${activeModId}`
+      : `studystream_split_pdf_${lessonId}`;
+    localStorage.setItem(storageKey, JSON.stringify({ pdfId: selectedPdfId, page: pdfPage }));
+  }, [courseId, activeModId, lessonId, selectedPdfId, pdfPage]);
 
   useEffect(() => {
     localStorage.setItem('studystream_split_width', String(splitWidthPct));
@@ -1232,10 +1261,14 @@ export const Player: React.FC<PlayerProps> = ({
           </div>
         </div>
 
-        {/* Split Screen Integrated PDF Viewer Pane (Resizable + Page Memory) */}
+        {/* Split Screen Integrated PDF Viewer Pane (Resizable + Module Scope + Page Memory) */}
         {isSplitView && (
           <SplitPdfPane
             pdfMaterials={pdfMaterials}
+            modulePdfCount={modulePdfMaterials.length}
+            totalPdfCount={allPdfMaterials.length}
+            pdfScope={modulePdfMaterials.length > 0 ? pdfScope : 'all'}
+            onPdfScopeChange={setPdfScope}
             selectedPdfId={selectedPdfId}
             onSelectPdf={(id) => {
               setSelectedPdfId(id);

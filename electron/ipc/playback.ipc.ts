@@ -62,9 +62,11 @@ export function registerPlaybackIpc(): void {
       return { url: '', error: 'Origem do curso não encontrada' };
     }
     return playbackService.getMaterialUrl({
+      materialId: material.id,
       sourceType: source.source_type,
       filePath: material.file_path,
-      sourceRoot: source.root_path
+      sourceRoot: source.root_path,
+      pdfPassword: course.pdf_password
     });
   });
 

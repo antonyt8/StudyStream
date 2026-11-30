@@ -100,7 +100,7 @@ async function createWindow() {
 
   // Register all IPC modules
   registerLibraryIpc(mainWindow);
-  registerCoursesIpc();
+  registerCoursesIpc(mainWindow);
   registerPlaybackIpc();
   registerNotesAndBookmarksIpc();
   registerGoalsIpc();

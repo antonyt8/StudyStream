@@ -40,7 +40,7 @@ import {
 interface CourseDetailsProps {
   courseId: string;
   onBack: () => void;
-  onOpenPlayer: (courseId: string, lessonId: string, initialTime?: number) => void;
+  onOpenPlayer: (courseId: string, lessonId: string, initialTime?: number, options?: { openSplit?: boolean; pdfId?: string }) => void;
 }
 
 export const CourseDetails: React.FC<CourseDetailsProps> = ({
@@ -58,6 +58,7 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
 
   // Lessons Search & Filter
   const [lessonSearch, setLessonSearch] = useState('');
+  const [lessonStatusFilter, setLessonStatusFilter] = useState<'all' | 'pending' | 'offline'>('all');
 
   // Materials state (Search, Filter, ViewMode, Pagination)
   const [materialSearch, setMaterialSearch] = useState('');
@@ -490,14 +491,29 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
     nextLesson = modules[0].lessons![0];
   }
 
-  // Filter modules and lessons
-  const filteredModules = modules.map(mod => {
-    if (!lessonSearch.trim()) return mod;
+  // Filter modules and lessons (separating redundant PDFs when videos exist, plus status filter)
+  const filteredModules = modules.map((mod): CourseModule | null => {
+    const rawLessons = mod.lessons || [];
+    const hasVideos = rawLessons.some(l => !(l.media_type === 'application/pdf' || l.original_path.toLowerCase().endsWith('.pdf')));
+    const baseLessons = hasVideos
+      ? rawLessons.filter(l => !(l.media_type === 'application/pdf' || l.original_path.toLowerCase().endsWith('.pdf')))
+      : rawLessons;
+
+    const statusFiltered = baseLessons.filter(l => {
+      if (lessonStatusFilter === 'pending') return l.progress?.completed !== 1;
+      if (lessonStatusFilter === 'offline') return Boolean(l.local_path);
+      return true;
+    });
+
+    if (!lessonSearch.trim()) {
+      return statusFiltered.length > 0 ? { ...mod, lessons: statusFiltered } : (lessonStatusFilter === 'all' ? { ...mod, lessons: statusFiltered } : null);
+    }
+
     const q = lessonSearch.toLowerCase().trim();
     const modMatches = mod.title.toLowerCase().includes(q);
-    const matchingLessons = (mod.lessons || []).filter(l => l.title.toLowerCase().includes(q));
+    const matchingLessons = statusFiltered.filter(l => l.title.toLowerCase().includes(q));
     if (modMatches) {
-      return mod;
+      return { ...mod, lessons: statusFiltered };
     }
     if (matchingLessons.length > 0) {
       return { ...mod, lessons: matchingLessons };
@@ -836,8 +852,35 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
               )}
             </div>
 
-            {/* Expand / Collapse All */}
-            <div className="flex items-center gap-2 justify-end">
+            {/* Filter Pills & Expand / Collapse All */}
+            <div className="flex flex-wrap items-center gap-2 justify-end">
+              <div className="flex items-center gap-1 bg-background p-1 rounded-lg border border-border/60 text-xs">
+                <button
+                  onClick={() => setLessonStatusFilter('all')}
+                  className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                    lessonStatusFilter === 'all' ? 'bg-primary-600 text-white' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Todas
+                </button>
+                <button
+                  onClick={() => setLessonStatusFilter('pending')}
+                  className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                    lessonStatusFilter === 'pending' ? 'bg-amber-600 text-white' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Pendentes
+                </button>
+                <button
+                  onClick={() => setLessonStatusFilter('offline')}
+                  className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                    lessonStatusFilter === 'offline' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Offline
+                </button>
+              </div>
+
               <button
                 onClick={handleToggleExpandAll}
                 className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-background border border-border text-xs font-semibold text-slate-300 hover:text-white hover:bg-background-elevated transition-colors"
@@ -876,6 +919,9 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
                 const isCollapsed = collapsedModules[mod.id] || false;
                 const lessons = mod.lessons || [];
                 const modCompleted = lessons.filter(l => l.progress?.completed === 1).length;
+                const modProgressPct = lessons.length > 0 ? Math.round((modCompleted / lessons.length) * 100) : 0;
+                const modulePdfs = materials.filter(m => m.file_type === 'pdf' && m.module_id === mod.id);
+                const nextModLesson = lessons.find(l => l.progress?.completed !== 1) || lessons[0];
 
                 return (
                   <div
@@ -883,11 +929,11 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
                     className="bg-background-surface/80 border border-border rounded-xl overflow-hidden transition-all shadow-sm"
                   >
                     {/* Module Header */}
-                    <div className="w-full px-5 py-3.5 flex items-center justify-between hover:bg-background-elevated/40 transition-colors text-left">
+                    <div className="w-full px-5 py-3.5 flex items-center justify-between hover:bg-background-elevated/40 transition-colors text-left gap-3">
                       <button
                         type="button"
                         onClick={() => toggleModule(mod.id)}
-                        className="flex items-center gap-3 min-w-0 pr-2 text-left"
+                        className="flex items-center gap-3 min-w-0 pr-2 text-left flex-1"
                         title={isCollapsed ? 'Expandir módulo' : 'Recolher módulo'}
                         aria-label={`${isCollapsed ? 'Expandir' : 'Recolher'} módulo ${mod.title}`}
                         aria-expanded={!isCollapsed}
@@ -897,17 +943,58 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
                         ) : (
                           <ChevronDown className="w-4 h-4 text-primary-400 shrink-0" />
                         )}
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <h4 className="text-sm font-bold text-white truncate">
                             Módulo {modIdx + 1}: {mod.title}
                           </h4>
-                          <span className="text-xs text-slate-400">
-                            {modCompleted} de {lessons.length} aulas concluídas
-                          </span>
+                          <div className="flex items-center gap-3 mt-1">
+                            <span className="text-xs text-slate-400 shrink-0">
+                              {modCompleted} de {lessons.length} aulas concluídas ({modProgressPct}%)
+                            </span>
+                            <div className="hidden sm:block w-24 h-1.5 bg-background rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-emerald-500 transition-all"
+                                style={{ width: `${modProgressPct}%` }}
+                              />
+                            </div>
+                          </div>
                         </div>
                       </button>
 
-                      <div className="flex items-center gap-3 shrink-0">
+                      <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                        {nextModLesson && modulePdfs.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenPlayer(courseId, nextModLesson.id, undefined, {
+                                openSplit: true,
+                                pdfId: modulePdfs[0].id
+                              });
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-600 text-rose-300 hover:text-white transition-colors flex items-center gap-1.5 text-xs font-semibold border border-rose-500/30"
+                            title="Abrir aula e apostila deste módulo lado a lado (Split Screen)"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                            <span className="hidden md:inline">Apostila ({modulePdfs.length})</span>
+                          </button>
+                        )}
+
+                        {nextModLesson && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenPlayer(courseId, nextModLesson.id);
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-primary-600/20 hover:bg-primary-600 text-primary-300 hover:text-white transition-colors flex items-center gap-1 text-xs font-semibold border border-primary-500/30"
+                            title="Continuar este módulo"
+                          >
+                            <Play className="w-3 h-3 fill-current" />
+                            <span className="hidden lg:inline">Continuar</span>
+                          </button>
+                        )}
+
                         {lessons.some(l => l.remote_path && !l.local_path) && (
                           <button
                             type="button"
@@ -1052,9 +1139,12 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
       {/* TAB 2: Complementary Materials */}
       {activeTab === 'materials' && (
         <CourseMaterialsTab
+          courseId={courseId}
+          coursePdfPassword={course.pdf_password}
           materials={materials}
           openingPath={openingPath}
           onOpenMaterial={handleOpenMaterial}
+          onCourseUpdated={loadCourse}
         />
       )}
 

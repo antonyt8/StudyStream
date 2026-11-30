@@ -4,6 +4,10 @@ import { FileText, ExternalLink, X, Loader2, AlertTriangle, GripVertical } from 
 
 interface SplitPdfPaneProps {
   pdfMaterials: CourseMaterial[];
+  modulePdfCount: number;
+  totalPdfCount: number;
+  pdfScope: 'module' | 'all';
+  onPdfScopeChange: (scope: 'module' | 'all') => void;
   selectedPdfId: string;
   onSelectPdf: (id: string) => void;
   pdfPage: number;
@@ -18,6 +22,10 @@ interface SplitPdfPaneProps {
 
 export const SplitPdfPane: React.FC<SplitPdfPaneProps> = ({
   pdfMaterials,
+  modulePdfCount,
+  totalPdfCount,
+  pdfScope,
+  onPdfScopeChange,
   selectedPdfId,
   onSelectPdf,
   pdfPage,
@@ -79,6 +87,31 @@ export const SplitPdfPane: React.FC<SplitPdfPaneProps> = ({
 
       {/* Header */}
       <div className="h-12 px-3 bg-background-subtle border-b border-border flex items-center justify-between gap-2 shrink-0">
+        {modulePdfCount > 0 && (
+          <div className="flex items-center bg-background p-0.5 rounded-lg border border-border text-[10px] font-semibold shrink-0">
+            <button
+              type="button"
+              onClick={() => onPdfScopeChange('module')}
+              className={`px-2 py-1 rounded-md transition-colors ${
+                pdfScope === 'module' ? 'bg-rose-600 text-white' : 'text-slate-400 hover:text-white'
+              }`}
+              title="Mostrar apenas apostilas deste módulo"
+            >
+              Módulo ({modulePdfCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => onPdfScopeChange('all')}
+              className={`px-2 py-1 rounded-md transition-colors ${
+                pdfScope === 'all' ? 'bg-primary-600 text-white' : 'text-slate-400 hover:text-white'
+              }`}
+              title="Mostrar todas as apostilas do curso"
+            >
+              Curso ({totalPdfCount})
+            </button>
+          </div>
+        )}
+
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <FileText className="w-4 h-4 text-rose-400 shrink-0" />
           {pdfMaterials.length > 0 ? (
