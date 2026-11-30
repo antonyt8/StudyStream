@@ -16,6 +16,7 @@ import { TasksRepository } from '../electron/database/repositories/tasks.repo';
 import { MaterialsRepository } from '../electron/database/repositories/materials.repo';
 import { CustomListsRepository } from '../electron/database/repositories/lists.repo';
 import { SettingsRepository } from '../electron/database/repositories/settings.repo';
+import { FlashcardsRepository } from '../electron/database/repositories/flashcards.repo';
 
 describe('Database and Repositories Integration Tests', () => {
   const testDbDir = path.join(os.tmpdir(), `studystream_test_${Date.now()}`);
@@ -323,6 +324,38 @@ describe('Database and Repositories Integration Tests', () => {
     expect(loaded.rcloneVfsReadChunkSize).toBe('256M');
     expect(loaded.rcloneDirCacheTime).toBe('10m');
     expect(loaded.rcloneBandwidthLimit).toBe('20M');
+  });
+
+  it('should create flashcards, apply SM-2 spaced repetition, and return heatmap/weekly data', () => {
+    const fcRepo = new FlashcardsRepository();
+    const sessionsRepo = new SessionsRepository();
+
+    const card = fcRepo.create({
+      courseId: 'course_test_1',
+      lessonId: 'les_test_1',
+      frontText: 'O que é SM-2?',
+      backText: 'Algoritmo de repetição espaçada',
+      imageData: 'data:image/png;base64,iVBOR'
+    });
+    expect(card.id).toBeTruthy();
+    expect(fcRepo.getDueCount()).toBeGreaterThanOrEqual(1);
+
+    const r1 = fcRepo.review(card.id, 'good');
+    expect(r1?.repetitions).toBe(1);
+    expect(r1?.interval_days).toBe(1);
+
+    const r2 = fcRepo.review(card.id, 'good');
+    expect(r2?.repetitions).toBe(2);
+    expect(r2?.interval_days).toBe(6);
+
+    const rAgain = fcRepo.review(card.id, 'again');
+    expect(rAgain?.repetitions).toBe(0);
+    expect(rAgain?.interval_days).toBe(1);
+
+    const heatmap = sessionsRepo.getHeatmapData(30);
+    expect(Array.isArray(heatmap)).toBe(true);
+    const weekly = sessionsRepo.getWeeklyChartData();
+    expect(weekly).toHaveLength(7);
   });
 
   it('should reset course progress and delete course with cascading cleanup', () => {

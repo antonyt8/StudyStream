@@ -108,6 +108,51 @@ export class DatabaseService {
     } catch {
       // ignore
     }
+
+    // Ensure flashcards table exists (SRS / Anki-style)
+    try {
+      this.db.run(`
+        CREATE TABLE IF NOT EXISTS flashcards (
+          id TEXT PRIMARY KEY,
+          course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+          lesson_id TEXT REFERENCES lessons(id) ON DELETE SET NULL,
+          front_text TEXT NOT NULL,
+          back_text TEXT NOT NULL,
+          image_data TEXT,
+          interval_days INTEGER NOT NULL DEFAULT 0,
+          ease_factor REAL NOT NULL DEFAULT 2.5,
+          repetitions INTEGER NOT NULL DEFAULT 0,
+          next_review_at TEXT NOT NULL DEFAULT (datetime('now')),
+          last_reviewed_at TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+      `);
+      this.db.run(`CREATE INDEX IF NOT EXISTS idx_flashcards_due ON flashcards(next_review_at);`);
+      this.db.run(`CREATE INDEX IF NOT EXISTS idx_flashcards_course ON flashcards(course_id);`);
+    } catch (err) {
+      console.warn('Flashcards migration notice:', err);
+    }
+
+    // Ensure transcripts table exists (Local Whisper)
+    try {
+      this.db.run(`
+        CREATE TABLE IF NOT EXISTS transcripts (
+          id TEXT PRIMARY KEY,
+          lesson_id TEXT UNIQUE NOT NULL REFERENCES lessons(id) ON DELETE CASCADE,
+          course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+          language TEXT NOT NULL DEFAULT 'pt',
+          vtt_content TEXT NOT NULL,
+          plain_text TEXT NOT NULL,
+          segments_json TEXT NOT NULL,
+          model_name TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+      `);
+      this.db.run(`CREATE INDEX IF NOT EXISTS idx_transcripts_course ON transcripts(course_id);`);
+    } catch (err) {
+      console.warn('Transcripts migration notice:', err);
+    }
   }
 
   public getDbPath(): string {

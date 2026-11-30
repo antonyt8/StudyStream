@@ -135,4 +135,33 @@ export class SessionsRepository {
       ORDER BY date ASC
     `);
   }
+
+  public getWeeklyChartData(): Array<{ date: string; dayLabel: string; minutes: number }> {
+    const rows = this.db.all<{ date: string; seconds: number }>(`
+      SELECT
+        date(started_at, 'localtime') AS date,
+        COALESCE(SUM(elapsed_seconds), 0) AS seconds
+      FROM study_sessions
+      WHERE date(started_at, 'localtime') >= date('now', 'localtime', '-6 days')
+      GROUP BY date(started_at, 'localtime')
+    `);
+
+    const byDate = new Map(rows.map((r) => [r.date, Math.round(r.seconds / 60)]));
+    const dayLabels = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+    const result: Array<{ date: string; dayLabel: string; minutes: number }> = [];
+
+    for (let offset = 6; offset >= 0; offset--) {
+      const d = new Date();
+      d.setHours(12, 0, 0, 0);
+      d.setDate(d.getDate() - offset);
+      const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      result.push({
+        date: ymd,
+        dayLabel: dayLabels[d.getDay()],
+        minutes: byDate.get(ymd) || 0
+      });
+    }
+
+    return result;
+  }
 }

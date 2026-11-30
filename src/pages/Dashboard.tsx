@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CourseCard } from '../components/courses/CourseCard';
 import { StudyHeatmap } from '../components/dashboard/StudyHeatmap';
+import { WeeklyChart } from '../components/dashboard/WeeklyChart';
 import { DashboardStats, Course } from '../types';
 import {
   Play,
@@ -191,11 +192,21 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
       </div>
 
-      {/* Annual Study Consistency Heatmap */}
-      <StudyHeatmap
-        data={stats?.heatmap || []}
-        streakDays={stats?.studyStreakDays || 0}
-      />
+      {/* Analytics Row: Weekly Chart + Annual Study Consistency Heatmap */}
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+        <div className="xl:col-span-1">
+          <WeeklyChart
+            data={stats?.weeklyChart || []}
+            dailyGoalMinutes={goalMinutes}
+          />
+        </div>
+        <div className="xl:col-span-2">
+          <StudyHeatmap
+            data={stats?.heatmap || []}
+            streakDays={stats?.studyStreakDays || 0}
+          />
+        </div>
+      </div>
 
       {/* Continue Watching Section */}
       {stats?.continueWatching && stats.continueWatching.length > 0 && (

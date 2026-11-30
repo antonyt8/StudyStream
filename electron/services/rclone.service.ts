@@ -586,4 +586,42 @@ export class RcloneService {
   ): Promise<void> {
     return this.downloadFile(executablePath, remoteFilePath, localDestPath, () => {});
   }
+
+  /**
+   * Uploads a local file to a remote path using rclone copyto
+   */
+  public async uploadFile(
+    executablePath: string = 'rclone',
+    localFilePath: string,
+    remoteDestPath: string
+  ): Promise<void> {
+    if (!fs.existsSync(localFilePath)) {
+      throw new Error(`Arquivo local não encontrado para upload: ${localFilePath}`);
+    }
+
+    return new Promise((resolve, reject) => {
+      try {
+        const exec = this.resolveExecutable(executablePath);
+        const child = spawn(exec, ['copyto', localFilePath, remoteDestPath], {
+          windowsHide: true,
+          shell: false
+        });
+
+        let stderr = '';
+        child.stderr?.on('data', (data) => {
+          stderr += data.toString().replace(/Bearer\s+[a-zA-Z0-9_\-\.]+/gi, 'Bearer [REDACTED]');
+        });
+        child.on('error', (err) => reject(err));
+        child.on('close', (code) => {
+          if (code === 0) {
+            resolve();
+          } else {
+            reject(new Error(stderr.trim() || `Upload Rclone falhou com código ${code}`));
+          }
+        });
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
 }

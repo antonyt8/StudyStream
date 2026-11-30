@@ -134,6 +134,27 @@ const api = {
     ipcRenderer.invoke('explorer:list-remote', { remoteName, subfolder }),
   explorerListLocal: (folderPath?: string) =>
     ipcRenderer.invoke('explorer:list-local', folderPath),
+
+  // Flashcards SRS
+  listFlashcards: (filter?: { courseId?: string; dueOnly?: boolean }) =>
+    ipcRenderer.invoke('flashcards:list', filter),
+  getFlashcardsDueCount: () => ipcRenderer.invoke('flashcards:due-count'),
+  createFlashcard: (data: { courseId: string; lessonId?: string; frontText: string; backText: string; imageData?: string }) =>
+    ipcRenderer.invoke('flashcards:create', data),
+  reviewFlashcard: (data: { id: string; rating: 'again' | 'hard' | 'good' | 'easy' }) =>
+    ipcRenderer.invoke('flashcards:review', data),
+  deleteFlashcard: (id: string) => ipcRenderer.invoke('flashcards:delete', id),
+
+  // Cloud Backup (Google Drive)
+  getCloudBackupStatus: () => ipcRenderer.invoke('settings:cloud-backup-status'),
+  backupToCloudNow: () => ipcRenderer.invoke('settings:cloud-backup-now'),
+  restoreFromCloud: () => ipcRenderer.invoke('settings:cloud-restore'),
+
+  // Local Whisper Transcription
+  getWhisperStatus: () => ipcRenderer.invoke('whisper:status'),
+  getLessonTranscript: (lessonId: string) => ipcRenderer.invoke('whisper:get-transcript', lessonId),
+  transcribeLesson: (lessonId: string) => ipcRenderer.invoke('whisper:transcribe-lesson', lessonId),
+  searchTranscripts: (courseId: string, query: string) => ipcRenderer.invoke('whisper:search', courseId, query),
 };
 
 export type WindowApi = typeof api;

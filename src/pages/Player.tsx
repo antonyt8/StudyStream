@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
-import { Course, CourseModule, CourseMaterial, Lesson, Note, Bookmark } from '../types';
+import { Course, CourseModule, CourseMaterial, Lesson, Note, Bookmark, LessonTranscript, TranscriptSegment } from '../types';
 import {
   ArrowLeft,
   Play,
@@ -35,7 +35,9 @@ import {
   Search,
   ExternalLink,
   Columns2,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Layers,
+  Mic
 } from 'lucide-react';
 
 interface PlayerProps {
@@ -101,7 +103,7 @@ export const Player: React.FC<PlayerProps> = ({
   const [isPictureInPicture, setIsPictureInPicture] = useState<boolean>(false);
 
   // Sidebar & Study state
-  const [activeTab, setActiveTab] = useState<'lessons' | 'notes' | 'bookmarks'>('lessons');
+  const [activeTab, setActiveTab] = useState<'lessons' | 'notes' | 'bookmarks' | 'transcript'>('lessons');
   const [expandedModules, setExpandedModules] = useState<Record<string, boolean>>({});
   const [lessonSearch, setLessonSearch] = useState<string>('');
   const [notes, setNotes] = useState<Note[]>([]);
@@ -111,6 +113,14 @@ export const Player: React.FC<PlayerProps> = ({
   const [snapshotPreview, setSnapshotPreview] = useState<string | null>(null);
   const [zoomSnapshot, setZoomSnapshot] = useState<string | null>(null);
   const [isOpeningExternal, setIsOpeningExternal] = useState(false);
+  const [createdCardNoteId, setCreatedCardNoteId] = useState<string | null>(null);
+
+  // Whisper Transcript state
+  const [transcript, setTranscript] = useState<LessonTranscript | null>(null);
+  const [transcriptSegments, setTranscriptSegments] = useState<TranscriptSegment[]>([]);
+  const [transcriptSearch, setTranscriptSearch] = useState<string>('');
+  const [transcribing, setTranscribing] = useState<boolean>(false);
+  const [transcriptError, setTranscriptError] = useState<string | null>(null);
 
   // Study session tracking
   const sessionStartRef = useRef<number>(Date.now());
@@ -186,11 +196,62 @@ export const Player: React.FC<PlayerProps> = ({
 
     init();
 
+    // Load local Whisper transcript if available
+    setTranscript(null);
+    setTranscriptSegments([]);
+    setTranscriptError(null);
+    if (window.api?.getLessonTranscript) {
+      window.api.getLessonTranscript(lessonId).then((tr) => {
+        if (isCancelled || !tr) return;
+        setTranscript(tr);
+        try {
+          setTranscriptSegments(JSON.parse(tr.segments_json || '[]'));
+        } catch {
+          setTranscriptSegments([]);
+        }
+        if (tr.vtt_content) {
+          const blob = new Blob([tr.vtt_content], { type: 'text/vtt;charset=utf-8' });
+          const blobUrl = URL.createObjectURL(blob);
+          setSubtitles((prev) => [
+            ...prev.filter((s) => !s.label.startsWith('Whisper')),
+            { label: 'Whisper (IA Local)', src: blobUrl, srclang: tr.language || 'pt' }
+          ]);
+        }
+      }).catch(() => {});
+    }
+
     return () => {
       isCancelled = true;
       recordStudySession();
     };
   }, [courseId, lessonId]);
+
+  const handleTranscribeLesson = async () => {
+    if (!window.api?.transcribeLesson) return;
+    setTranscribing(true);
+    setTranscriptError(null);
+    try {
+      const tr = await window.api.transcribeLesson(lessonId);
+      setTranscript(tr);
+      try {
+        setTranscriptSegments(JSON.parse(tr.segments_json || '[]'));
+      } catch {
+        setTranscriptSegments([]);
+      }
+      if (tr.vtt_content) {
+        const blob = new Blob([tr.vtt_content], { type: 'text/vtt;charset=utf-8' });
+        const blobUrl = URL.createObjectURL(blob);
+        setSubtitles((prev) => [
+          ...prev.filter((s) => !s.label.startsWith('Whisper')),
+          { label: 'Whisper (IA Local)', src: blobUrl, srclang: tr.language || 'pt' }
+        ]);
+      }
+    } catch (err: any) {
+      setTranscriptError(err?.message || 'Erro ao executar transcrição local com Whisper');
+    } finally {
+      setTranscribing(false);
+    }
+  };
 
   // Record session elapsed time
   const recordStudySession = () => {
@@ -1289,35 +1350,49 @@ export const Player: React.FC<PlayerProps> = ({
         {isSidebarOpen && (
         <aside className="w-80 bg-background-subtle border-l border-border flex flex-col h-full z-20 shrink-0">
           {/* Tabs Header */}
-          <div className="relative grid grid-cols-3 border-b border-border bg-background p-1.5 gap-1 pr-10">
+          <div className="relative grid grid-cols-4 border-b border-border bg-background p-1.5 gap-1 pr-9">
             <button
               onClick={() => setActiveTab('lessons')}
-              className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+              className={`flex items-center justify-center gap-1 py-2 rounded-lg text-[11px] font-semibold transition-colors ${
                 activeTab === 'lessons' ? 'bg-primary-600 text-white shadow-glow' : 'text-slate-400 hover:text-white'
               }`}
+              title="Aulas"
             >
               <BookOpen className="w-3.5 h-3.5" />
-              <span>Aulas</span>
+              <span className="hidden xl:inline">Aulas</span>
             </button>
 
             <button
               onClick={() => setActiveTab('notes')}
-              className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+              className={`flex items-center justify-center gap-1 py-2 rounded-lg text-[11px] font-semibold transition-colors ${
                 activeTab === 'notes' ? 'bg-primary-600 text-white shadow-glow' : 'text-slate-400 hover:text-white'
               }`}
+              title="Anotações"
             >
               <FileText className="w-3.5 h-3.5" />
-              <span>Anotações</span>
+              <span className="hidden xl:inline">Notas</span>
             </button>
 
             <button
               onClick={() => setActiveTab('bookmarks')}
-              className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+              className={`flex items-center justify-center gap-1 py-2 rounded-lg text-[11px] font-semibold transition-colors ${
                 activeTab === 'bookmarks' ? 'bg-primary-600 text-white shadow-glow' : 'text-slate-400 hover:text-white'
               }`}
+              title="Marcadores"
             >
               <BookmarkIcon className="w-3.5 h-3.5" />
-              <span>Marcadores</span>
+              <span className="hidden xl:inline">Marcos</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('transcript')}
+              className={`flex items-center justify-center gap-1 py-2 rounded-lg text-[11px] font-semibold transition-colors ${
+                activeTab === 'transcript' ? 'bg-primary-600 text-white shadow-glow' : 'text-slate-400 hover:text-white'
+              }`}
+              title="Transcrição (Whisper)"
+            >
+              <Mic className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">Fala</span>
             </button>
 
             <button
@@ -1517,15 +1592,44 @@ export const Player: React.FC<PlayerProps> = ({
                             {formatTime(n.timestamp_seconds)}
                           </button>
                         )}
-                        <button
-                          onClick={async () => {
-                            await window.api.deleteNote(n.id);
-                            setNotes(prev => prev.filter(item => item.id !== n.id));
-                          }}
-                          className="text-slate-500 hover:text-rose-400"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center gap-2 ml-auto">
+                          <button
+                            onClick={async () => {
+                              if (!window.api?.createFlashcard) return;
+                              const tsLabel = n.timestamp_seconds !== null && n.timestamp_seconds !== undefined
+                                ? ` [${formatTime(n.timestamp_seconds)}]`
+                                : '';
+                              await window.api.createFlashcard({
+                                courseId,
+                                lessonId,
+                                frontText: `${currentLesson?.title || n.title}${tsLabel}`,
+                                backText: n.content,
+                                imageData: n.snapshot_data
+                              });
+                              setCreatedCardNoteId(n.id);
+                              setTimeout(() => setCreatedCardNoteId(null), 2000);
+                            }}
+                            className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border flex items-center gap-1 transition-colors ${
+                              createdCardNoteId === n.id
+                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                : 'bg-primary-950/70 text-primary-300 border-primary-700/50 hover:text-white'
+                            }`}
+                            title="Transformar esta anotação em Flashcard SRS"
+                          >
+                            <Layers className="w-3 h-3" />
+                            <span>{createdCardNoteId === n.id ? 'Criado!' : '+ Card'}</span>
+                          </button>
+
+                          <button
+                            onClick={async () => {
+                              await window.api.deleteNote(n.id);
+                              setNotes(prev => prev.filter(item => item.id !== n.id));
+                            }}
+                            className="text-slate-500 hover:text-rose-400"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
 
                       <p className="text-xs text-slate-200 whitespace-pre-wrap">{n.content}</p>
@@ -1622,6 +1726,85 @@ export const Player: React.FC<PlayerProps> = ({
                   </div>
                 )}
               </div>
+            </div>
+          )}
+
+          {/* Tab 4: Local Whisper Transcript */}
+          {activeTab === 'transcript' && (
+            <div className="flex-1 flex flex-col overflow-hidden p-3 space-y-3">
+              {transcript ? (
+                <>
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                    <input
+                      type="search"
+                      value={transcriptSearch}
+                      onChange={(e) => setTranscriptSearch(e.target.value)}
+                      placeholder="Buscar palavra falada na aula..."
+                      className="w-full rounded-lg border border-border bg-background py-1.5 pl-8 pr-3 text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-primary-500"
+                    />
+                  </div>
+                  <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
+                    {transcriptSegments
+                      .filter((s) => !transcriptSearch.trim() || s.text.toLowerCase().includes(transcriptSearch.toLowerCase()))
+                      .map((seg, idx) => (
+                        <button
+                          key={idx}
+                          onClick={() => {
+                            if (videoRef.current) {
+                              videoRef.current.currentTime = seg.start;
+                              setCurrentTime(seg.start);
+                            }
+                          }}
+                          className="w-full text-left p-2 rounded-lg bg-background border border-border/60 hover:border-primary-500/50 transition-colors group"
+                        >
+                          <span className="text-[10px] font-mono text-primary-400 font-bold">
+                            {formatTime(seg.start)}
+                          </span>
+                          <p className="text-xs text-slate-300 group-hover:text-white mt-0.5 leading-snug">
+                            {seg.text}
+                          </p>
+                        </button>
+                      ))}
+                  </div>
+                </>
+              ) : (
+                <div className="flex-1 flex flex-col items-center justify-center text-center p-4 space-y-3">
+                  <div className="w-12 h-12 rounded-2xl bg-primary-600/15 text-primary-400 flex items-center justify-center border border-primary-500/30">
+                    <Mic className="w-6 h-6" />
+                  </div>
+                  <div className="space-y-1">
+                    <h4 className="text-xs font-bold text-white">Transcrição Local (Whisper)</h4>
+                    <p className="text-[11px] text-slate-400">
+                      Gere legendas automáticas e pesquise termos falados pelo professor offline usando Whisper + FFmpeg.
+                    </p>
+                  </div>
+
+                  {transcriptError && (
+                    <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/20 text-[11px] text-rose-300 text-left w-full">
+                      {transcriptError}
+                    </div>
+                  )}
+
+                  <button
+                    onClick={handleTranscribeLesson}
+                    disabled={transcribing}
+                    className="w-full py-2.5 px-4 rounded-xl bg-primary-600 hover:bg-primary-500 disabled:opacity-50 text-white text-xs font-semibold shadow-glow flex items-center justify-center gap-2"
+                  >
+                    {transcribing ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Transcrevendo áudio...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-4 h-4" />
+                        <span>Transcrever Aula (Whisper)</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </aside>

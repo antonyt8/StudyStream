@@ -13,7 +13,10 @@ import { registerDownloadsIpc } from './ipc/downloads.ipc';
 import { registerRcloneIpc } from './ipc/rclone.ipc';
 import { registerSettingsIpc } from './ipc/settings.ipc';
 import { registerExplorerIpc } from './ipc/explorer.ipc';
+import { registerFlashcardsIpc } from './ipc/flashcards.ipc';
+import { registerWhisperIpc } from './ipc/whisper.ipc';
 import { PlaybackService } from './services/playback.service';
+import { CloudBackupService } from './services/cloud-backup.service';
 import { AppLogger } from './services/app-logger';
 
 // ESM dirname resolution
@@ -105,6 +108,8 @@ async function createWindow() {
   registerRcloneIpc();
   registerSettingsIpc(mainWindow);
   registerExplorerIpc();
+  registerFlashcardsIpc();
+  registerWhisperIpc();
 
   // Load URL or File
   if (process.env.VITE_DEV_SERVER_URL) {
@@ -160,6 +165,7 @@ if (!gotTheLock) {
     );
 
     await createWindow();
+    CloudBackupService.getInstance().startScheduler();
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();

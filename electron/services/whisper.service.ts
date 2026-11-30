@@ -1,0 +1,267 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { spawn } from 'node:child_process';
+import { SettingsRepository } from '../database/repositories/settings.repo';
+import { LessonsRepository } from '../database/repositories/lessons.repo';
+import { CoursesRepository } from '../database/repositories/courses.repo';
+import { SourcesRepository } from '../database/repositories/sources.repo';
+import { TranscriptsRepository } from '../database/repositories/transcripts.repo';
+import { RcloneService } from './rclone.service';
+import { WhisperStatus, TranscriptSegment, LessonTranscript } from '../types';
+
+export class WhisperService {
+  private static instance: WhisperService | null = null;
+  private settingsRepo = new SettingsRepository();
+  private lessonsRepo = new LessonsRepository();
+  private coursesRepo = new CoursesRepository();
+  private sourcesRepo = new SourcesRepository();
+  private transcriptsRepo = new TranscriptsRepository();
+  private rclone = RcloneService.getInstance();
+
+  private constructor() {}
+
+  public static getInstance(): WhisperService {
+    if (!WhisperService.instance) {
+      WhisperService.instance = new WhisperService();
+    }
+    return WhisperService.instance;
+  }
+
+  private resolveBinary(candidates: string[]): string | null {
+    for (const c of candidates) {
+      if (!c) continue;
+      if (path.isAbsolute(c) && fs.existsSync(c)) return c;
+    }
+
+    const pathEnv = process.env.PATH || '';
+    const dirs = pathEnv.split(path.delimiter).filter(Boolean);
+    for (const name of candidates) {
+      if (path.isAbsolute(name)) continue;
+      const exts = process.platform === 'win32' && !name.endsWith('.exe') ? ['.exe', '.cmd', '.bat', ''] : [''];
+      for (const dir of dirs) {
+        for (const ext of exts) {
+          const full = path.join(dir, `${name}${ext}`);
+          if (fs.existsSync(full)) return full;
+        }
+      }
+    }
+
+    if (process.platform === 'win32') {
+      const localAppData = process.env.LOCALAPPDATA || '';
+      const userProfile = process.env.USERPROFILE || '';
+      const extraDirs = [
+        path.join(userProfile, 'scoop', 'shims'),
+        'C:\\ProgramData\\chocolatey\\bin',
+        path.join(localAppData, 'Microsoft', 'WinGet', 'Links')
+      ];
+      for (const dir of extraDirs) {
+        for (const name of candidates) {
+          if (path.isAbsolute(name)) continue;
+          const full = path.join(dir, name.endsWith('.exe') ? name : `${name}.exe`);
+          if (fs.existsSync(full)) return full;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  public getStatus(): WhisperStatus {
+    const settings = this.settingsRepo.getAll();
+    const whisperCandidates = [
+      settings.whisperPath || '',
+      path.join(process.cwd(), 'tools', 'whisper', 'whisper-cli.exe'),
+      path.join(process.cwd(), 'tools', 'whisper', 'main.exe'),
+      'whisper-cli',
+      'whisper',
+      'faster-whisper'
+    ].filter(Boolean);
+
+    const ffmpegCandidates = [
+      path.join(process.cwd(), 'tools', 'ffmpeg', 'ffmpeg.exe'),
+      'ffmpeg'
+    ];
+
+    const whisperBin = this.resolveBinary(whisperCandidates);
+    const ffmpegBin = this.resolveBinary(ffmpegCandidates);
+
+    const whisperInstalled = Boolean(whisperBin);
+    const ffmpegInstalled = Boolean(ffmpegBin);
+
+    let message = 'Pronto para transcrever aulas localmente.';
+    if (!whisperInstalled && !ffmpegInstalled) {
+      message = 'Instale Whisper (whisper.cpp ou openai-whisper) e FFmpeg no PATH para habilitar transcrição local.';
+    } else if (!whisperInstalled) {
+      message = 'FFmpeg detectado, mas o executável do Whisper não foi encontrado (configure em Configurações).';
+    } else if (!ffmpegInstalled) {
+      message = 'Whisper detectado, mas o FFmpeg não foi encontrado no sistema.';
+    }
+
+    return {
+      available: whisperInstalled && ffmpegInstalled,
+      whisperInstalled,
+      ffmpegInstalled,
+      whisperPath: whisperBin || undefined,
+      ffmpegPath: ffmpegBin || undefined,
+      message
+    };
+  }
+
+  private runProcess(bin: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+    return new Promise((resolve, reject) => {
+      const child = spawn(bin, args, { windowsHide: true, shell: false });
+      let stdout = '';
+      let stderr = '';
+      child.stdout?.on('data', (d) => (stdout += d.toString()));
+      child.stderr?.on('data', (d) => (stderr += d.toString()));
+      child.on('error', reject);
+      child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }));
+    });
+  }
+
+  private parseVttToSegments(vtt: string): { segments: TranscriptSegment[]; plainText: string } {
+    const lines = vtt.replace(/\r\n/g, '\n').split('\n');
+    const segments: TranscriptSegment[] = [];
+
+    const parseTs = (ts: string): number => {
+      const parts = ts.trim().replace(',', '.').split(':');
+      if (parts.length === 3) {
+        return Number(parts[0]) * 3600 + Number(parts[1]) * 60 + parseFloat(parts[2]);
+      }
+      if (parts.length === 2) {
+        return Number(parts[0]) * 60 + parseFloat(parts[1]);
+      }
+      return 0;
+    };
+
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i].trim();
+      if (line.includes('-->')) {
+        const [startStr, endStr] = line.split('-->');
+        const start = parseTs(startStr);
+        const end = parseTs((endStr || '').trim().split(' ')[0]);
+        i++;
+        const textLines: string[] = [];
+        while (i < lines.length && lines[i].trim() !== '') {
+          textLines.push(lines[i].trim());
+          i++;
+        }
+        const text = textLines.join(' ').trim();
+        if (text) {
+          segments.push({ start, end, text });
+        }
+      }
+      i++;
+    }
+
+    return {
+      segments,
+      plainText: segments.map((s) => s.text).join(' ')
+    };
+  }
+
+  public async transcribeLesson(lessonId: string): Promise<LessonTranscript> {
+    const status = this.getStatus();
+    if (!status.available || !status.whisperPath || !status.ffmpegPath) {
+      throw new Error(status.message);
+    }
+
+    const lesson = this.lessonsRepo.getById(lessonId);
+    if (!lesson) throw new Error('Aula não encontrada');
+
+    const course = this.coursesRepo.getById(lesson.course_id);
+    if (!course) throw new Error('Curso não encontrado');
+
+    const source = this.sourcesRepo.getById(course.source_id);
+    if (!source) throw new Error('Origem não encontrada');
+
+    const settings = this.settingsRepo.getAll();
+    const tmpDir = path.join(os.tmpdir(), `studystream_whisper_${Date.now()}`);
+    fs.mkdirSync(tmpDir, { recursive: true });
+
+    let inputMediaPath = lesson.local_path && fs.existsSync(lesson.local_path) ? lesson.local_path : '';
+    const wavPath = path.join(tmpDir, 'audio_16k.wav');
+    const outPrefix = path.join(tmpDir, 'transcript');
+
+    try {
+      if (!inputMediaPath && source.source_type === 'gdrive' && lesson.remote_path) {
+        const rclonePath = settings.rclonePath || 'rclone';
+        const tempVideo = path.join(tmpDir, path.basename(lesson.remote_path) || 'lesson.mp4');
+        await this.rclone.copyFileTo(rclonePath, lesson.remote_path, tempVideo);
+        inputMediaPath = tempVideo;
+      }
+
+      if (!inputMediaPath || !fs.existsSync(inputMediaPath)) {
+        throw new Error('Arquivo de vídeo não acessível localmente ou via Rclone.');
+      }
+
+      // 1. Extract 16kHz mono WAV using FFmpeg
+      const ffRes = await this.runProcess(status.ffmpegPath, [
+        '-y', '-i', inputMediaPath,
+        '-vn', '-acodec', 'pcm_s16le', '-ar', '16000', '-ac', '1',
+        wavPath
+      ]);
+      if (ffRes.code !== 0 || !fs.existsSync(wavPath)) {
+        throw new Error(`FFmpeg falhou ao extrair áudio: ${ffRes.stderr.slice(-300)}`);
+      }
+
+      // 2. Run Whisper (supports whisper.cpp CLI or python openai-whisper CLI)
+      const isWhisperCpp = path.basename(status.whisperPath).toLowerCase().includes('whisper-cli') ||
+        path.basename(status.whisperPath).toLowerCase().includes('main');
+
+      if (isWhisperCpp) {
+        const modelPath = settings.whisperModelPath || '';
+        if (!modelPath || !fs.existsSync(modelPath)) {
+          throw new Error('Configure o caminho do modelo GGML do Whisper (ex: ggml-base.bin) em Configurações.');
+        }
+        const wRes = await this.runProcess(status.whisperPath, [
+          '-m', modelPath,
+          '-f', wavPath,
+          '-l', 'pt',
+          '-ovtt',
+          '-of', outPrefix
+        ]);
+        if (wRes.code !== 0) {
+          throw new Error(`Whisper.cpp falhou: ${wRes.stderr.slice(-300)}`);
+        }
+      } else {
+        const wRes = await this.runProcess(status.whisperPath, [
+          wavPath,
+          '--language', 'Portuguese',
+          '--model', 'base',
+          '--output_format', 'vtt',
+          '--output_dir', tmpDir
+        ]);
+        if (wRes.code !== 0) {
+          throw new Error(`Whisper CLI falhou: ${wRes.stderr.slice(-300)}`);
+        }
+      }
+
+      const expectedVtt = isWhisperCpp ? `${outPrefix}.vtt` : path.join(tmpDir, 'audio_16k.vtt');
+      if (!fs.existsSync(expectedVtt)) {
+        throw new Error('Arquivo de legenda .vtt não foi gerado pelo Whisper.');
+      }
+
+      const vttContent = fs.readFileSync(expectedVtt, 'utf-8');
+      const { segments, plainText } = this.parseVttToSegments(vttContent);
+
+      return this.transcriptsRepo.upsert({
+        lessonId,
+        courseId: course.id,
+        language: 'pt',
+        vttContent,
+        plainText,
+        segmentsJson: JSON.stringify(segments),
+        modelName: isWhisperCpp ? path.basename(settings.whisperModelPath || 'whisper.cpp') : 'whisper-base'
+      });
+    } finally {
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {
+        // ignore cleanup
+      }
+    }
+  }
+}

@@ -6,6 +6,7 @@ import { Library } from './pages/Library';
 import { CourseDetails } from './pages/CourseDetails';
 import { Player } from './pages/Player';
 import { NotesPage } from './pages/Notes';
+import { FlashcardsPage } from './pages/Flashcards';
 import { StudyHistoryPage } from './pages/StudyHistory';
 import { GoalsPage } from './pages/Goals';
 import { DownloadsPage } from './pages/Downloads';
@@ -200,6 +201,10 @@ export default function App() {
 
             {activePage === 'notes' && (
               <NotesPage onOpenPlayer={handleOpenPlayer} />
+            )}
+
+            {activePage === 'flashcards' && (
+              <FlashcardsPage />
             )}
 
             {activePage === 'history' && (

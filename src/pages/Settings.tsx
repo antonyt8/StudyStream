@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AppSettings, RcloneStatus, Source, RcloneDiagnostics } from '../types';
+import { AppSettings, RcloneStatus, Source, RcloneDiagnostics, CloudBackupStatus, WhisperStatus } from '../types';
 import {
   Settings as SettingsIcon,
   HardDrive,
@@ -13,6 +13,7 @@ import {
   Save,
   ShieldCheck,
   DownloadCloud,
+  UploadCloud,
   Loader2,
   Activity,
   Cpu,
@@ -22,7 +23,8 @@ import {
   ShieldAlert,
   Moon,
   Sun,
-  FileText
+  FileText,
+  Mic
 } from 'lucide-react';
 
 interface SettingsPageProps {
@@ -40,20 +42,73 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onReScanSource }) =>
   const [integrityResult, setIntegrityResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [savedFeedback, setSavedFeedback] = useState(false);
 
+  // Cloud Backup & Whisper status
+  const [cloudStatus, setCloudStatus] = useState<CloudBackupStatus | null>(null);
+  const [cloudBusy, setCloudBusy] = useState<'backup' | 'restore' | null>(null);
+  const [cloudFeedback, setCloudFeedback] = useState<{ ok: boolean; message: string } | null>(null);
+  const [whisperStatus, setWhisperStatus] = useState<WhisperStatus | null>(null);
+
   const loadData = async () => {
     try {
       if (window.api) {
-        const [s, srcList, rStatus] = await Promise.all([
+        const [s, srcList, rStatus, wStatus] = await Promise.all([
           window.api.getSettings(),
           window.api.listSources(),
-          window.api.checkRcloneStatus()
+          window.api.checkRcloneStatus(),
+          window.api.getWhisperStatus ? window.api.getWhisperStatus() : Promise.resolve(null)
         ]);
         setSettings(s);
         setSources(srcList);
         setRcloneStatus(rStatus);
+        setWhisperStatus(wStatus);
+        if (window.api.getCloudBackupStatus) {
+          window.api.getCloudBackupStatus().then(setCloudStatus).catch(() => {});
+        }
       }
     } catch (err) {
       console.error(err);
+    }
+  };
+
+  const handleCloudBackupNow = async () => {
+    if (!window.api?.backupToCloudNow) return;
+    setCloudBusy('backup');
+    setCloudFeedback(null);
+    try {
+      const res = await window.api.backupToCloudNow();
+      if (res.success) {
+        setCloudFeedback({ ok: true, message: `Snapshot enviado para ${res.remotePath}` });
+        const st = await window.api.getCloudBackupStatus();
+        setCloudStatus(st);
+      } else {
+        setCloudFeedback({ ok: false, message: res.error || 'Falha ao enviar backup para a nuvem' });
+      }
+    } catch (err: any) {
+      setCloudFeedback({ ok: false, message: err?.message || 'Erro no backup em nuvem' });
+    } finally {
+      setCloudBusy(null);
+    }
+  };
+
+  const handleCloudRestore = async () => {
+    if (!window.api?.restoreFromCloud) return;
+    if (!confirm('Restaurar o banco de dados diretamente da nuvem? Os dados locais atuais serão substituídos pelo snapshot do Google Drive.')) {
+      return;
+    }
+    setCloudBusy('restore');
+    setCloudFeedback(null);
+    try {
+      const res = await window.api.restoreFromCloud();
+      if (res.success) {
+        setCloudFeedback({ ok: true, message: res.message || 'Restaurado! Recarregando...' });
+        setTimeout(() => window.location.reload(), 1200);
+      } else {
+        setCloudFeedback({ ok: false, message: res.error || 'Falha ao restaurar da nuvem' });
+      }
+    } catch (err: any) {
+      setCloudFeedback({ ok: false, message: err?.message || 'Erro ao restaurar da nuvem' });
+    } finally {
+      setCloudBusy(null);
     }
   };
 
@@ -700,6 +755,123 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onReScanSource }) =>
               <span>Integridade do banco: {integrityResult.message}</span>
             </div>
           )}
+
+          {/* Cloud Backup Panel (Google Drive) */}
+          <div className="mt-4 pt-4 border-t border-border space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                  <Cloud className="w-4 h-4 text-accent-cyan" />
+                  Backup Automático em Nuvem (Google Drive)
+                </h4>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Destino: <span className="font-mono text-slate-300">{cloudStatus?.remotePath || 'gdrive:.studystream_backup/studystream.db'}</span>
+                </p>
+              </div>
+              <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.autoCloudBackup)}
+                  onChange={(e) => setSettings({ ...settings, autoCloudBackup: e.target.checked })}
+                  className="rounded border-border bg-background text-primary-600 focus:ring-primary-500"
+                />
+                <span>Backup diário automático</span>
+              </label>
+            </div>
+
+            {cloudStatus && (
+              <div className="text-[11px] text-slate-400 flex flex-wrap gap-x-4 gap-y-1">
+                <span>
+                  Status na nuvem:{' '}
+                  <strong className={cloudStatus.exists ? 'text-emerald-400' : 'text-slate-300'}>
+                    {cloudStatus.exists ? 'Snapshot encontrado' : 'Nenhum backup enviado ainda'}
+                  </strong>
+                </span>
+                {cloudStatus.remoteModTime && (
+                  <span>Atualizado em: {new Date(cloudStatus.remoteModTime).toLocaleString('pt-BR')}</span>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={handleCloudBackupNow}
+                disabled={cloudBusy !== null}
+                className="px-4 py-2 bg-primary-600 hover:bg-primary-500 disabled:opacity-50 text-xs font-semibold text-white rounded-lg flex items-center gap-2 transition-colors shadow-glow"
+              >
+                {cloudBusy === 'backup' ? <Loader2 className="w-4 h-4 animate-spin" /> : <UploadCloud className="w-4 h-4" />}
+                <span>Enviar Backup para Nuvem Agora</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCloudRestore}
+                disabled={cloudBusy !== null || !cloudStatus?.exists}
+                className="px-4 py-2 bg-background-elevated hover:bg-background-elevated/80 disabled:opacity-40 border border-border text-xs font-semibold text-slate-200 rounded-lg flex items-center gap-2 transition-colors"
+              >
+                {cloudBusy === 'restore' ? <Loader2 className="w-4 h-4 animate-spin" /> : <DownloadCloud className="w-4 h-4 text-accent-cyan" />}
+                <span>Restaurar da Nuvem (1 Clique)</span>
+              </button>
+            </div>
+
+            {cloudFeedback && (
+              <div className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${cloudFeedback.ok ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-300' : 'bg-rose-500/10 border-rose-500/20 text-rose-300'}`}>
+                {cloudFeedback.ok ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+                <span>{cloudFeedback.message}</span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Section 4.5: Transcrição Local (Whisper IA) */}
+        <div className="p-6 bg-background-surface/80 border border-border rounded-2xl space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <Mic className="w-5 h-5 text-primary-400" />
+              <span>Transcrição Local (Whisper IA)</span>
+            </h3>
+            {whisperStatus && (
+              <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                whisperStatus.available
+                  ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                  : 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+              }`}>
+                {whisperStatus.available ? 'Pronto para transcrever' : 'Configuração pendente'}
+              </span>
+            )}
+          </div>
+
+          {whisperStatus && (
+            <p className="text-xs text-slate-400">{whisperStatus.message}</p>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
+                Caminho do Executável Whisper (opcional)
+              </label>
+              <input
+                type="text"
+                placeholder="Ex: C:\tools\whisper\whisper-cli.exe ou whisper"
+                value={settings.whisperPath || ''}
+                onChange={(e) => setSettings({ ...settings, whisperPath: e.target.value })}
+                className="w-full bg-background border border-border rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-primary-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
+                Caminho do Modelo GGML (para whisper.cpp)
+              </label>
+              <input
+                type="text"
+                placeholder="Ex: C:\tools\whisper\ggml-base.bin"
+                value={settings.whisperModelPath || ''}
+                onChange={(e) => setSettings({ ...settings, whisperModelPath: e.target.value })}
+                className="w-full bg-background border border-border rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-primary-500"
+              />
+            </div>
+          </div>
         </div>
 
         {/* Section 5: Privacidade, Dados Pessoais & Limpeza */}

@@ -14,7 +14,8 @@ import {
   HardDrive,
   Cloud,
   Check,
-  AlertCircle
+  AlertCircle,
+  Layers
 } from 'lucide-react';
 import { RcloneStatus } from '../../types';
 
@@ -26,6 +27,7 @@ export type ActivePage =
   | 'favorites'
   | 'completed'
   | 'notes'
+  | 'flashcards'
   | 'history'
   | 'goals'
   | 'downloads'
@@ -53,6 +55,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activePage, onNavigate }) => {
     { id: 'favorites', label: 'Favoritos', icon: Heart },
     { id: 'completed', label: 'Cursos Concluídos', icon: CheckCircle2 },
     { id: 'notes', label: 'Minhas Anotações', icon: FileText },
+    { id: 'flashcards', label: 'Flashcards & SRS', icon: Layers },
     { id: 'history', label: 'Histórico de Estudos', icon: History },
     { id: 'goals', label: 'Metas de Estudo', icon: Target },
     { id: 'downloads', label: 'Downloads Offline', icon: Download },

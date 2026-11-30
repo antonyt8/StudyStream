@@ -7,12 +7,14 @@ import { AppSettings } from '../types';
 
 import { RcloneService } from '../services/rclone.service';
 import { AppLogger } from '../services/app-logger';
+import { CloudBackupService } from '../services/cloud-backup.service';
 
 export function registerSettingsIpc(mainWindow: BrowserWindow): void {
   const settingsRepo = new SettingsRepository();
   const db = DatabaseService.getInstance();
   const rcloneService = RcloneService.getInstance();
   const logger = AppLogger.getInstance();
+  const cloudBackup = CloudBackupService.getInstance();
 
   ipcMain.handle('settings:get', async () => {
     return settingsRepo.getAll();
@@ -77,6 +79,18 @@ export function registerSettingsIpc(mainWindow: BrowserWindow): void {
 
   ipcMain.handle('settings:check-integrity', async () => {
     return db.checkIntegrity();
+  });
+
+  ipcMain.handle('settings:cloud-backup-status', async () => {
+    return cloudBackup.getStatus();
+  });
+
+  ipcMain.handle('settings:cloud-backup-now', async () => {
+    return cloudBackup.backupToCloud();
+  });
+
+  ipcMain.handle('settings:cloud-restore', async () => {
+    return cloudBackup.restoreFromCloud();
   });
 
   ipcMain.handle('settings:open-path', async (_, targetPath: string) => {

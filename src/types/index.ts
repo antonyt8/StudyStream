@@ -249,6 +249,67 @@ export interface AppSettings {
   rcloneDirCacheTime?: string; // e.g. '5m'
   rcloneBandwidthLimit?: string; // e.g. 'off'
   rcloneBufferChunkStreams?: number; // e.g. 4
+  // Cloud Backup & Local Whisper
+  autoCloudBackup?: boolean;
+  lastCloudBackupAt?: string;
+  whisperPath?: string;
+  whisperModelPath?: string;
+}
+
+export interface Flashcard {
+  id: string;
+  course_id: string;
+  lesson_id?: string;
+  front_text: string;
+  back_text: string;
+  image_data?: string;
+  interval_days: number;
+  ease_factor: number;
+  repetitions: number;
+  next_review_at: string;
+  last_reviewed_at?: string;
+  created_at: string;
+  updated_at: string;
+  course_title?: string;
+  lesson_title?: string;
+}
+
+export interface TranscriptSegment {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface LessonTranscript {
+  id: string;
+  lesson_id: string;
+  course_id: string;
+  language: string;
+  vtt_content: string;
+  plain_text: string;
+  segments_json: string;
+  model_name?: string;
+  created_at: string;
+}
+
+export interface CloudBackupStatus {
+  configured: boolean;
+  remotePath: string;
+  exists: boolean;
+  sizeBytes?: number;
+  remoteModTime?: string;
+  lastBackupAt?: string;
+  autoBackupEnabled: boolean;
+  error?: string;
+}
+
+export interface WhisperStatus {
+  available: boolean;
+  whisperInstalled: boolean;
+  ffmpegInstalled: boolean;
+  whisperPath?: string;
+  ffmpegPath?: string;
+  message: string;
 }
 
 export interface DashboardStats {
@@ -272,6 +333,11 @@ export interface DashboardStats {
     date: string;
     seconds: number;
     sessions: number;
+  }>;
+  weeklyChart?: Array<{
+    date: string;
+    dayLabel: string;
+    minutes: number;
   }>;
 }
 
