@@ -5,6 +5,7 @@ import { SessionsRepository } from '../database/repositories/sessions.repo';
 import { LessonsRepository } from '../database/repositories/lessons.repo';
 import { SourcesRepository } from '../database/repositories/sources.repo';
 import { CoursesRepository } from '../database/repositories/courses.repo';
+import { DatabaseService } from '../database/connection';
 
 export function registerPlaybackIpc(): void {
   const playbackService = PlaybackService.getInstance();
@@ -39,6 +40,31 @@ export function registerPlaybackIpc(): void {
       remotePath: lesson.remote_path,
       sourceRoot: source.root_path,
       remoteName: source.remote_name
+    });
+  });
+
+  ipcMain.handle('playback:get-material-url', async (_, materialId: string) => {
+    if (!isValidId(materialId)) return { url: '', error: 'Identificador de material inválido' };
+    const db = DatabaseService.getInstance();
+    const material = db.get<{ id: string; course_id: string; file_path: string }>(
+      `SELECT id, course_id, file_path FROM materials WHERE id = ?`,
+      [materialId]
+    );
+    if (!material) {
+      return { url: '', error: 'Material não encontrado' };
+    }
+    const course = coursesRepo.getById(material.course_id);
+    if (!course) {
+      return { url: '', error: 'Curso não encontrado' };
+    }
+    const source = sourcesRepo.getById(course.source_id);
+    if (!source) {
+      return { url: '', error: 'Origem do curso não encontrada' };
+    }
+    return playbackService.getMaterialUrl({
+      sourceType: source.source_type,
+      filePath: material.file_path,
+      sourceRoot: source.root_path
     });
   });
 

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, shell } from 'electron';
+import { app, BrowserWindow, shell, session } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -49,8 +49,15 @@ async function createWindow() {
 
   console.log('Preload path resolved:', preloadPath, 'exists:', fs.existsSync(preloadPath));
 
+  const iconCandidates = [
+    path.join(__dirname, '../assets/icon.ico'),
+    path.join(process.resourcesPath || '', 'assets/icon.ico')
+  ];
+  const iconPath = iconCandidates.find((p) => p && fs.existsSync(p));
+
   mainWindow = new BrowserWindow({
     title: 'StudyStream Desktop',
+    icon: iconPath,
     width: 1360,
     height: 860,
     minWidth: 1024,
@@ -63,7 +70,8 @@ async function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
-      webSecurity: true
+      webSecurity: true,
+      plugins: true
     }
   });
 
@@ -135,6 +143,21 @@ if (!gotTheLock) {
     } catch (err) {
       console.error('Falha ao inicializar serviço de playback:', err);
     }
+
+    // Ensure loopback streaming servers (Rclone & PlaybackService) expose CORS headers for Web Audio API & Canvas
+    session.defaultSession.webRequest.onHeadersReceived(
+      { urls: ['http://127.0.0.1:*/*'] },
+      (details, callback) => {
+        const headers = { ...(details.responseHeaders || {}) };
+        const hasCors = Object.keys(headers).some((k) => k.toLowerCase() === 'access-control-allow-origin');
+        if (!hasCors) {
+          headers['Access-Control-Allow-Origin'] = ['*'];
+          headers['Access-Control-Allow-Methods'] = ['GET, HEAD, OPTIONS'];
+          headers['Access-Control-Allow-Headers'] = ['Range, Authorization'];
+        }
+        callback({ responseHeaders: headers });
+      }
+    );
 
     await createWindow();
 

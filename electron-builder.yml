@@ -16,6 +16,8 @@ files:
 extraResources:
   - from: node_modules/sql.js/dist/sql-wasm.wasm
     to: sql-wasm.wasm
+  - from: assets/icon.ico
+    to: assets/icon.ico
 
 extraMetadata:
   main: dist-electron/main.js

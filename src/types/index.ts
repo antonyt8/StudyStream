@@ -268,6 +268,11 @@ export interface DashboardStats {
   studyStreakDays: number;
   dailyGoalMinutes: number;
   dailyGoalProgressMinutes: number;
+  heatmap?: Array<{
+    date: string;
+    seconds: number;
+    sessions: number;
+  }>;
 }
 
 export interface CourseMaterial {

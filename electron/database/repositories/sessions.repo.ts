@@ -79,24 +79,31 @@ export class SessionsRepository {
       WHERE started_at >= datetime('now', '-30 days')
     `);
 
-    // Streak calculation: distinct days with sessions ordered descending
+    // Streak calculation: distinct local days with sessions ordered descending
     const days = this.db.all<{ study_date: string }>(`
-      SELECT DISTINCT date(started_at) AS study_date
+      SELECT DISTINCT date(started_at, 'localtime') AS study_date
       FROM study_sessions
       ORDER BY study_date DESC
     `);
 
+    const toLocalDateStr = (d: Date): string => {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    };
+
     let streak = 0;
     if (days.length > 0) {
-      const todayStr = new Date().toISOString().split('T')[0];
-      const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0];
+      const todayStr = toLocalDateStr(new Date());
+      const yesterday = toLocalDateStr(new Date(Date.now() - 86400000));
 
-      let expectedDateStr = days[0].study_date === todayStr ? todayStr : (days[0].study_date === yesterday ? yesterday : null);
+      const expectedDateStr = days[0].study_date === todayStr ? todayStr : (days[0].study_date === yesterday ? yesterday : null);
 
       if (expectedDateStr) {
-        let curr = new Date(expectedDateStr);
+        let curr = new Date(`${expectedDateStr}T12:00:00`);
         for (const d of days) {
-          const expected = curr.toISOString().split('T')[0];
+          const expected = toLocalDateStr(curr);
           if (d.study_date === expected) {
             streak++;
             curr = new Date(curr.getTime() - 86400000);
@@ -113,5 +120,19 @@ export class SessionsRepository {
       monthSeconds: month?.total || 0,
       streakDays: streak
     };
+  }
+
+  public getHeatmapData(days: number = 365): Array<{ date: string; seconds: number; sessions: number }> {
+    const safeDays = Math.max(1, Math.min(730, Math.floor(days)));
+    return this.db.all<{ date: string; seconds: number; sessions: number }>(`
+      SELECT
+        date(started_at, 'localtime') AS date,
+        COALESCE(SUM(elapsed_seconds), 0) AS seconds,
+        COUNT(id) AS sessions
+      FROM study_sessions
+      WHERE date(started_at, 'localtime') >= date('now', 'localtime', '-${safeDays} days')
+      GROUP BY date(started_at, 'localtime')
+      ORDER BY date ASC
+    `);
   }
 }

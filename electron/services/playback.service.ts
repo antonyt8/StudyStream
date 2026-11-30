@@ -95,9 +95,10 @@ export class PlaybackService {
         
         // Also allow default download folder if configured
         const settings = this.settingsRepo.getAll();
-        if (settings.defaultDownloadPath) {
-          allowedRoots.push(settings.defaultDownloadPath);
-        }
+        allowedRoots.push(
+          settings.defaultDownloadPath ||
+          path.join(process.env.USERPROFILE || process.cwd(), 'Downloads', 'StudyStream')
+        );
 
         if (!PathSecurity.isPathWithinRoots(decodedPath, allowedRoots)) {
           res.writeHead(403);
@@ -115,6 +116,11 @@ export class PlaybackService {
         if (!stat.isFile()) {
           res.writeHead(404);
           res.end('File Not Found');
+          return;
+        }
+        if (stat.size === 0) {
+          res.writeHead(409);
+          res.end('File is empty or the download is incomplete');
           return;
         }
         const fileSize = stat.size;
@@ -164,6 +170,10 @@ export class PlaybackService {
         else if (ext === '.mkv') mime = 'video/x-matroska';
         else if (ext === '.mov') mime = 'video/quicktime';
         else if (ext === '.avi') mime = 'video/x-msvideo';
+        else if (ext === '.pdf') {
+          mime = 'application/pdf';
+          res.setHeader('Content-Disposition', 'inline');
+        }
 
         if (range) {
           // Parse Range: bytes=start-end
@@ -339,6 +349,60 @@ export class PlaybackService {
       }
 
       return { url: '', error: 'Arquivo não encontrado nem localmente nem remotamente' };
+    } catch (err: any) {
+      return { url: '', error: err.message };
+    }
+  }
+
+  /**
+   * Generates a streaming/viewable URL for a course material (PDF, etc.)
+   */
+  public async getMaterialUrl(params: {
+    sourceType: 'local' | 'gdrive';
+    filePath: string;
+    sourceRoot: string;
+  }): Promise<{ url: string; error?: string }> {
+    try {
+      if (params.sourceType === 'local' || (!params.filePath.includes(':') && fs.existsSync(params.filePath))) {
+        if (!fs.existsSync(params.filePath)) {
+          return { url: '', error: 'Arquivo PDF não encontrado no disco local' };
+        }
+        const encoded = encodeURIComponent(params.filePath);
+        const token = crypto.randomBytes(24).toString('hex');
+        this.playbackTokens.set(token, Date.now() + 60 * 60 * 1000);
+        this.prunePlaybackTokens();
+        return {
+          url: `http://127.0.0.1:${this.localServerPort}/material?file=${encoded}&token=${token}`
+        };
+      }
+
+      if (params.sourceType === 'gdrive' && params.filePath) {
+        const settings = this.settingsRepo.getAll();
+        const rclonePath = settings.rclonePath || 'rclone';
+        const remoteRoot = params.sourceRoot;
+        const serverInfo = await this.rcloneService.startHttpServer(rclonePath, remoteRoot, {
+          vfsCacheMode: settings.rcloneVfsCacheMode,
+          vfsCacheMaxSize: settings.rcloneVfsCacheMaxSize,
+          vfsCacheMaxAge: settings.rcloneVfsCacheMaxAge,
+          vfsReadChunkSize: settings.rcloneVfsReadChunkSize,
+          vfsReadChunkStreams: settings.rcloneBufferChunkStreams,
+          dirCacheTime: settings.rcloneDirCacheTime,
+          bandwidthLimit: settings.rcloneBandwidthLimit
+        });
+
+        let relative = params.filePath;
+        if (relative.startsWith(remoteRoot)) {
+          relative = relative.substring(remoteRoot.length);
+        }
+        if (relative.startsWith('/') || relative.startsWith('\\')) {
+          relative = relative.substring(1);
+        }
+
+        const encodedPath = relative.split(/[/\\]/).map(segment => encodeURIComponent(segment)).join('/');
+        return { url: `${serverInfo.url}/${encodedPath}` };
+      }
+
+      return { url: '', error: 'Material indisponível para visualização integrada' };
     } catch (err: any) {
       return { url: '', error: err.message };
     }

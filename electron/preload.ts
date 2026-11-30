@@ -28,6 +28,7 @@ const api = {
 
   // Playback
   getPlaybackUrl: (lessonId: string) => ipcRenderer.invoke('playback:get-url', lessonId),
+  getMaterialUrl: (materialId: string) => ipcRenderer.invoke('playback:get-material-url', materialId),
   saveProgress: (data: {
     lessonId: string;
     courseId: string;

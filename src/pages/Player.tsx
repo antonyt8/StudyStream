@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { Course, CourseModule, Lesson, Note, Bookmark } from '../types';
+import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import { Course, CourseModule, CourseMaterial, Lesson, Note, Bookmark } from '../types';
 import {
   ArrowLeft,
   Play,
@@ -33,7 +33,9 @@ import {
   Tv,
   X,
   Search,
-  ExternalLink
+  ExternalLink,
+  Columns2,
+  SlidersHorizontal
 } from 'lucide-react';
 
 interface PlayerProps {
@@ -55,12 +57,33 @@ export const Player: React.FC<PlayerProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   // Data state
-  const [courseData, setCourseData] = useState<{ course: Course; modules: CourseModule[] } | null>(null);
+  const [courseData, setCourseData] = useState<{ course: Course; modules: CourseModule[]; materials?: CourseMaterial[] } | null>(null);
   const [videoUrl, setVideoUrl] = useState<string>('');
   const [subtitles, setSubtitles] = useState<Array<{ label: string; src: string; srclang: string }>>([]);
   const [subtitlesEnabled, setSubtitlesEnabled] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isLoadingMedia, setIsLoadingMedia] = useState<boolean>(true);
+
+  // Audio Boost & Equalizer state (Web Audio API)
+  const [volumeBoost, setVolumeBoost] = useState<number>(() => {
+    const saved = parseFloat(localStorage.getItem('studystream_volume_boost') || '1');
+    return Number.isFinite(saved) && saved >= 1 && saved <= 3 ? saved : 1;
+  });
+  const [vocalClarity, setVocalClarity] = useState<boolean>(() => {
+    return localStorage.getItem('studystream_vocal_clarity') === 'true';
+  });
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
+  const gainNodeRef = useRef<GainNode | null>(null);
+  const highpassNodeRef = useRef<BiquadFilterNode | null>(null);
+  const presenceNodeRef = useRef<BiquadFilterNode | null>(null);
+
+  // Split Screen PDF Viewer state
+  const [isSplitView, setIsSplitView] = useState<boolean>(false);
+  const [selectedPdfId, setSelectedPdfId] = useState<string>('');
+  const [pdfUrl, setPdfUrl] = useState<string>('');
+  const [pdfLoading, setPdfLoading] = useState<boolean>(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
 
   // Playback state
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -222,6 +245,131 @@ export const Player: React.FC<PlayerProps> = ({
 
     return () => clearInterval(interval);
   }, [isPlaying, saveCurrentProgress]);
+
+  // Web Audio API Pipeline: Volume Boost (up to 300%) + Vocal Clarity Equalizer
+  const ensureAudioPipeline = useCallback(() => {
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+
+    // Only initialize Web Audio API graph when boost or equalizer is enabled
+    if (volumeBoost <= 1 && !vocalClarity && !audioCtxRef.current) return;
+
+    try {
+      if (!audioCtxRef.current) {
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const source = ctx.createMediaElementSource(videoEl);
+
+        const highpass = ctx.createBiquadFilter();
+        highpass.type = 'highpass';
+        highpass.frequency.value = vocalClarity ? 120 : 10;
+
+        const presence = ctx.createBiquadFilter();
+        presence.type = 'peaking';
+        presence.frequency.value = 1850;
+        presence.Q.value = 1.0;
+        presence.gain.value = vocalClarity ? 6 : 0;
+
+        const compressor = ctx.createDynamicsCompressor();
+        compressor.threshold.value = -12;
+        compressor.knee.value = 18;
+        compressor.ratio.value = 4;
+        compressor.attack.value = 0.005;
+        compressor.release.value = 0.2;
+
+        const gain = ctx.createGain();
+        gain.gain.value = volumeBoost;
+
+        source.connect(highpass);
+        highpass.connect(presence);
+        presence.connect(compressor);
+        compressor.connect(gain);
+        gain.connect(ctx.destination);
+
+        audioCtxRef.current = ctx;
+        sourceNodeRef.current = source;
+        highpassNodeRef.current = highpass;
+        presenceNodeRef.current = presence;
+        gainNodeRef.current = gain;
+      }
+
+      if (audioCtxRef.current.state === 'suspended') {
+        audioCtxRef.current.resume().catch(() => {});
+      }
+    } catch (err) {
+      console.warn('Web Audio API pipeline unavailable:', err);
+    }
+  }, [volumeBoost, vocalClarity]);
+
+  useEffect(() => {
+    localStorage.setItem('studystream_volume_boost', String(volumeBoost));
+    localStorage.setItem('studystream_vocal_clarity', String(vocalClarity));
+
+    if (volumeBoost > 1 || vocalClarity) {
+      ensureAudioPipeline();
+    }
+
+    if (gainNodeRef.current && audioCtxRef.current) {
+      gainNodeRef.current.gain.setTargetAtTime(volumeBoost, audioCtxRef.current.currentTime, 0.02);
+    }
+    if (highpassNodeRef.current && audioCtxRef.current) {
+      highpassNodeRef.current.frequency.setTargetAtTime(vocalClarity ? 120 : 10, audioCtxRef.current.currentTime, 0.02);
+    }
+    if (presenceNodeRef.current && audioCtxRef.current) {
+      presenceNodeRef.current.gain.setTargetAtTime(vocalClarity ? 6 : 0, audioCtxRef.current.currentTime, 0.02);
+    }
+  }, [volumeBoost, vocalClarity, ensureAudioPipeline]);
+
+  // Available PDFs for Split Screen Viewer (prioritize current module PDFs first)
+  const pdfMaterials = useMemo(() => {
+    const allMats = (courseData?.materials || []).filter(m => m.file_type === 'pdf');
+    let activeModId = '';
+    for (const mod of courseData?.modules || []) {
+      if (mod.lessons?.some(l => l.id === lessonId)) {
+        activeModId = mod.id;
+        break;
+      }
+    }
+    return [...allMats].sort((a, b) => {
+      const aMatch = a.module_id === activeModId ? 0 : 1;
+      const bMatch = b.module_id === activeModId ? 0 : 1;
+      if (aMatch !== bMatch) return aMatch - bMatch;
+      return a.title.localeCompare(b.title);
+    });
+  }, [courseData, lessonId]);
+
+  useEffect(() => {
+    if (!isSplitView) return;
+    if (!selectedPdfId && pdfMaterials.length > 0) {
+      setSelectedPdfId(pdfMaterials[0].id);
+    }
+  }, [isSplitView, selectedPdfId, pdfMaterials]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!isSplitView || !selectedPdfId || !window.api?.getMaterialUrl) {
+      return;
+    }
+    setPdfLoading(true);
+    setPdfError(null);
+    window.api.getMaterialUrl(selectedPdfId)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.url) {
+          setPdfUrl(res.url);
+        } else {
+          setPdfError(res.error || 'Não foi possível carregar o PDF');
+        }
+      })
+      .catch((err: any) => {
+        if (!cancelled) setPdfError(err.message || 'Erro ao carregar PDF');
+      })
+      .finally(() => {
+        if (!cancelled) setPdfLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [isSplitView, selectedPdfId]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -589,8 +737,33 @@ export const Player: React.FC<PlayerProps> = ({
           </div>
         </div>
 
-        {/* External Player Button */}
+        {/* Top Action Buttons: Split Screen PDF + External Player */}
         <div className="flex items-center gap-2">
+          {/* Split Screen PDF Viewer Toggle */}
+          <button
+            onClick={() => {
+              const next = !isSplitView;
+              setIsSplitView(next);
+              if (next) {
+                setIsSidebarOpen(false);
+              }
+            }}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors border ${
+              isSplitView
+                ? 'bg-primary-600/30 text-primary-300 border-primary-500/40'
+                : 'bg-white/10 hover:bg-white/20 text-slate-200 hover:text-white border-white/10'
+            }`}
+            title="Abrir visualizador de PDF lado a lado com a aula (Split Screen)"
+          >
+            <Columns2 className="w-3.5 h-3.5 text-primary-400" />
+            <span className="hidden sm:inline">Apostila (Split)</span>
+            {pdfMaterials.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-black/30 text-[10px] font-bold">
+                {pdfMaterials.length}
+              </span>
+            )}
+          </button>
+
           {/* External Player (VLC / MPV / Default) Button */}
           <button
             onClick={handleOpenExternal}
@@ -605,7 +778,6 @@ export const Player: React.FC<PlayerProps> = ({
             )}
             <span className="hidden sm:inline">Player Externo (VLC)</span>
           </button>
-
         </div>
       </div>
 
@@ -638,12 +810,16 @@ export const Player: React.FC<PlayerProps> = ({
             <video
               ref={videoRef}
               src={videoUrl}
+              crossOrigin="anonymous"
               autoPlay
               preload="auto"
               playsInline
               className="w-full h-full object-contain cursor-pointer"
               onClick={togglePlay}
-              onPlay={() => setIsPlaying(true)}
+              onPlay={() => {
+                setIsPlaying(true);
+                ensureAudioPipeline();
+              }}
               onPause={() => setIsPlaying(false)}
               onWaiting={() => {
                 bufferingStartedAtRef.current = performance.now();
@@ -714,27 +890,72 @@ export const Player: React.FC<PlayerProps> = ({
             }`}
           >
             {isPlaybackSettingsOpen && (
-              <div className="absolute bottom-20 right-5 w-48 rounded-xl border border-white/10 bg-slate-950/95 p-2 shadow-2xl backdrop-blur-md">
-                <div className="px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Velocidade de reprodução
+              <div className="absolute bottom-20 right-5 w-64 rounded-xl border border-white/10 bg-slate-950/95 p-3 shadow-2xl backdrop-blur-md space-y-3">
+                <div>
+                  <div className="px-1 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Velocidade de reprodução
+                  </div>
+                  <div className="grid grid-cols-4 gap-1 mt-1">
+                    {[0.75, 1, 1.25, 1.5, 1.75, 2, 2.5].map((sp) => (
+                      <button
+                        key={sp}
+                        onClick={() => {
+                          handleSpeedChange(sp);
+                        }}
+                        className={`rounded-lg px-1.5 py-1.5 text-xs font-bold transition-colors ${
+                          playbackSpeed === sp
+                            ? 'bg-primary-600 text-white'
+                            : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                        }`}
+                      >
+                        {sp}x
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div className="grid grid-cols-2 gap-1">
-                  {[1, 1.25, 1.5, 2].map((sp) => (
-                    <button
-                      key={sp}
-                      onClick={() => {
-                        handleSpeedChange(sp);
-                        setIsPlaybackSettingsOpen(false);
-                      }}
-                      className={`rounded-lg px-2 py-2 text-xs font-bold transition-colors ${
-                        playbackSpeed === sp
-                          ? 'bg-primary-600 text-white'
-                          : 'text-slate-300 hover:bg-white/10 hover:text-white'
+
+                <div className="border-t border-white/10 pt-2.5">
+                  <div className="flex items-center justify-between px-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    <span className="flex items-center gap-1">
+                      <SlidersHorizontal className="w-3 h-3 text-accent-cyan" />
+                      Volume Boost
+                    </span>
+                    <span className="text-accent-cyan font-mono">{Math.round(volumeBoost * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={3}
+                    step={0.1}
+                    value={volumeBoost}
+                    onChange={(e) => setVolumeBoost(parseFloat(e.target.value))}
+                    className="w-full h-1.5 mt-2 bg-white/15 rounded-full appearance-none cursor-pointer accent-cyan-400"
+                  />
+                  <div className="flex justify-between text-[9px] text-slate-500 mt-1 px-0.5">
+                    <button onClick={() => setVolumeBoost(1)} className="hover:text-white">100%</button>
+                    <button onClick={() => setVolumeBoost(1.5)} className="hover:text-white">150%</button>
+                    <button onClick={() => setVolumeBoost(2)} className="hover:text-white">200%</button>
+                    <button onClick={() => setVolumeBoost(3)} className="hover:text-white">300%</button>
+                  </div>
+                </div>
+
+                <div className="border-t border-white/10 pt-2.5 flex items-center justify-between px-1">
+                  <div>
+                    <div className="text-xs font-semibold text-white">Realce de Voz</div>
+                    <div className="text-[10px] text-slate-400">Equalizador para aulas baixas</div>
+                  </div>
+                  <button
+                    onClick={() => setVocalClarity((v) => !v)}
+                    className={`w-10 h-5 rounded-full transition-colors p-0.5 ${
+                      vocalClarity ? 'bg-primary-600' : 'bg-slate-700'
+                    }`}
+                  >
+                    <div
+                      className={`w-4 h-4 rounded-full bg-white transition-transform ${
+                        vocalClarity ? 'translate-x-5' : 'translate-x-0'
                       }`}
-                    >
-                      {sp}x
-                    </button>
-                  ))}
+                    />
+                  </button>
                 </div>
               </div>
             )}
@@ -977,6 +1198,81 @@ export const Player: React.FC<PlayerProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Split Screen Integrated PDF Viewer Pane */}
+        {isSplitView && (
+          <div className="w-1/2 min-w-[380px] bg-slate-950 border-l border-border flex flex-col h-full z-20 shrink-0">
+            <div className="h-12 px-3 bg-background-subtle border-b border-border flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <FileText className="w-4 h-4 text-rose-400 shrink-0" />
+                {pdfMaterials.length > 0 ? (
+                  <select
+                    value={selectedPdfId}
+                    onChange={(e) => setSelectedPdfId(e.target.value)}
+                    className="bg-background border border-border rounded-lg px-2.5 py-1 text-xs text-slate-200 focus:outline-none focus:border-primary-500 truncate max-w-full flex-1"
+                  >
+                    {pdfMaterials.map((mat) => (
+                      <option key={mat.id} value={mat.id}>
+                        {mat.title}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="text-xs text-slate-400 truncate">Nenhuma apostila PDF encontrada neste curso</span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                {selectedPdfId && (
+                  <button
+                    onClick={() => {
+                      const mat = pdfMaterials.find(m => m.id === selectedPdfId);
+                      if (mat && window.api?.openPath) {
+                        window.api.openPath(mat.file_path);
+                      }
+                    }}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+                    title="Abrir PDF no aplicativo padrão"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  onClick={() => setIsSplitView(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+                  title="Fechar Split Screen"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 relative bg-slate-900 overflow-hidden flex items-center justify-center">
+              {pdfLoading ? (
+                <div className="flex flex-col items-center gap-2 text-slate-400">
+                  <Loader2 className="w-6 h-6 animate-spin text-primary-500" />
+                  <span className="text-xs">Carregando apostila PDF...</span>
+                </div>
+              ) : pdfError ? (
+                <div className="p-6 text-center space-y-2 max-w-sm">
+                  <AlertTriangle className="w-8 h-8 text-amber-400 mx-auto" />
+                  <p className="text-xs text-slate-300">{pdfError}</p>
+                </div>
+              ) : pdfUrl ? (
+                <iframe
+                  src={pdfUrl}
+                  title="Visualizador de Apostila PDF"
+                  className="w-full h-full border-0 bg-slate-900"
+                />
+              ) : (
+                <div className="p-6 text-center space-y-2 max-w-xs text-slate-400">
+                  <FileText className="w-10 h-10 mx-auto opacity-40" />
+                  <p className="text-xs">Selecione um PDF acima ou adicione apostilas na pasta do curso para estudar lado a lado.</p>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {!isSidebarOpen && (
           <button

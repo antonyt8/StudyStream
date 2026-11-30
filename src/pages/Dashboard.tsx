@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { CourseCard } from '../components/courses/CourseCard';
+import { StudyHeatmap } from '../components/dashboard/StudyHeatmap';
 import { DashboardStats, Course } from '../types';
 import {
   Play,
@@ -189,6 +190,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </p>
         </div>
       </div>
+
+      {/* Annual Study Consistency Heatmap */}
+      <StudyHeatmap
+        data={stats?.heatmap || []}
+        streakDays={stats?.studyStreakDays || 0}
+      />
 
       {/* Continue Watching Section */}
       {stats?.continueWatching && stats.continueWatching.length > 0 && (

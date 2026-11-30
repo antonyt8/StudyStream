@@ -100,6 +100,7 @@ export function registerGoalsIpc(): void {
     const dailyGoal = goalsRepo.getByType('daily_minutes');
     const dailyGoalMinutes = dailyGoal ? dailyGoal.target_value : 60;
     const todayStudyMinutes = Math.round(sessionStats.todaySeconds / 60);
+    const heatmap = sessionsRepo.getHeatmapData(365);
 
     return {
       todayStudySeconds: sessionStats.todaySeconds,
@@ -113,7 +114,8 @@ export function registerGoalsIpc(): void {
       continueWatching,
       studyStreakDays: sessionStats.streakDays,
       dailyGoalMinutes,
-      dailyGoalProgressMinutes: todayStudyMinutes
+      dailyGoalProgressMinutes: todayStudyMinutes,
+      heatmap
     };
   });
 
