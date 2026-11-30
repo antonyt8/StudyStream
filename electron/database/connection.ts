@@ -109,6 +109,39 @@ export class DatabaseService {
       // ignore
     }
 
+    // Ensure sources CHECK constraint allows 'telegram' on existing databases
+    try {
+      const tableSqlRow = this.db.exec(`SELECT sql FROM sqlite_master WHERE type='table' AND name='sources';`);
+      const ddl = tableSqlRow?.[0]?.values?.[0]?.[0] ? String(tableSqlRow[0].values[0][0]) : '';
+      if (ddl && !ddl.includes('telegram')) {
+        this.db.run('PRAGMA foreign_keys = OFF;');
+        this.db.run('BEGIN TRANSACTION;');
+        this.db.run(`
+          CREATE TABLE sources_new (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            source_type TEXT NOT NULL CHECK(source_type IN ('local', 'gdrive', 'telegram')),
+            root_path TEXT NOT NULL,
+            remote_name TEXT,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            scan_mode TEXT NOT NULL DEFAULT 'single_course',
+            last_scan_at TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+          );
+        `);
+        this.db.run(`INSERT INTO sources_new SELECT id, name, source_type, root_path, remote_name, enabled, scan_mode, last_scan_at, created_at, updated_at FROM sources;`);
+        this.db.run(`DROP TABLE sources;`);
+        this.db.run(`ALTER TABLE sources_new RENAME TO sources;`);
+        this.db.run('COMMIT;');
+        this.db.run('PRAGMA foreign_keys = ON;');
+      }
+    } catch (err) {
+      try { this.db.run('ROLLBACK;'); } catch {}
+      try { this.db.run('PRAGMA foreign_keys = ON;'); } catch {}
+      console.warn('Sources telegram migration notice:', err);
+    }
+
     // Ensure flashcards table exists (SRS / Anki-style)
     try {
       this.db.run(`

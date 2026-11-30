@@ -6,7 +6,7 @@ PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS sources (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
-  source_type TEXT NOT NULL CHECK(source_type IN ('local', 'gdrive')),
+  source_type TEXT NOT NULL CHECK(source_type IN ('local', 'gdrive', 'telegram')),
   root_path TEXT NOT NULL,
   remote_name TEXT,
   enabled INTEGER NOT NULL DEFAULT 1,

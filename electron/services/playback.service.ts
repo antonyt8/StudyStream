@@ -8,6 +8,7 @@ import { shell } from 'electron';
 import { PathSecurity } from '../security/path-validation';
 import { SourcesRepository } from '../database/repositories/sources.repo';
 import { RcloneService } from './rclone.service';
+import { TelegramService } from './telegram.service';
 import { SettingsRepository } from '../database/repositories/settings.repo';
 
 export function parsePlaybackRange(value: string | undefined, fileSize: number): { start: number; end: number } | null {
@@ -49,7 +50,7 @@ export class PlaybackService {
    * Starts a secure loopback HTTP server with HTTP 206 Partial Content Range support for local files
    */
   private startLocalServer(): void {
-    this.localServer = http.createServer((req, res) => {
+    this.localServer = http.createServer(async (req, res) => {
       // Security headers
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
@@ -70,13 +71,89 @@ export class PlaybackService {
       try {
         const parsedUrl = new URL(req.url || '/', `http://127.0.0.1:${this.localServerPort}`);
         const token = parsedUrl.searchParams.get('token');
-        const rawPath = parsedUrl.searchParams.get('file');
 
         const expiresAt = token ? this.playbackTokens.get(token) : undefined;
-        if (!token || !expiresAt || expiresAt < Date.now() || !rawPath) {
+        if (!token || !expiresAt || expiresAt < Date.now()) {
           if (token) this.playbackTokens.delete(token);
           res.writeHead(403);
           res.end('Forbidden: Invalid session token');
+          return;
+        }
+
+        // Handle Telegram MTProto streaming route (/telegram?chatId=...&msgId=...&token=...)
+        if (parsedUrl.pathname === '/telegram') {
+          const chatId = parsedUrl.searchParams.get('chatId');
+          const msgId = Number(parsedUrl.searchParams.get('msgId'));
+          if (!chatId || !Number.isFinite(msgId) || msgId <= 0) {
+            res.writeHead(400);
+            res.end('Bad Request: Invalid Telegram parameters');
+            return;
+          }
+
+          const tg = TelegramService.getInstance();
+          const { size, mimeType } = await tg.getMediaEntry(chatId, msgId);
+          if (!size) {
+            res.writeHead(404);
+            res.end('Telegram media size unavailable');
+            return;
+          }
+
+          const range = req.headers.range;
+          if (range) {
+            const parsedRange = parsePlaybackRange(range, size);
+            if (!parsedRange) {
+              res.writeHead(416, { 'Content-Range': `bytes */${size}` });
+              res.end();
+              return;
+            }
+            const { start, end } = parsedRange;
+            res.writeHead(206, {
+              'Content-Range': `bytes ${start}-${end}/${size}`,
+              'Accept-Ranges': 'bytes',
+              'Content-Length': end - start + 1,
+              'Content-Type': mimeType || 'video/mp4',
+              ...(mimeType === 'application/pdf' ? { 'Content-Disposition': 'inline' } : {})
+            });
+            if (req.method === 'HEAD') {
+              res.end();
+              return;
+            }
+            let aborted = false;
+            req.on('aborted', () => { aborted = true; });
+            res.on('close', () => { aborted = true; });
+            for await (const chunk of tg.streamRange(chatId, msgId, start, end)) {
+              if (aborted || res.destroyed) break;
+              res.write(chunk);
+            }
+            if (!res.writableEnded) res.end();
+            return;
+          } else {
+            res.writeHead(200, {
+              'Content-Length': size,
+              'Content-Type': mimeType || 'video/mp4',
+              'Accept-Ranges': 'bytes',
+              ...(mimeType === 'application/pdf' ? { 'Content-Disposition': 'inline' } : {})
+            });
+            if (req.method === 'HEAD') {
+              res.end();
+              return;
+            }
+            let aborted = false;
+            req.on('aborted', () => { aborted = true; });
+            res.on('close', () => { aborted = true; });
+            for await (const chunk of tg.streamRange(chatId, msgId, 0, size - 1)) {
+              if (aborted || res.destroyed) break;
+              res.write(chunk);
+            }
+            if (!res.writableEnded) res.end();
+            return;
+          }
+        }
+
+        const rawPath = parsedUrl.searchParams.get('file');
+        if (!rawPath) {
+          res.writeHead(400);
+          res.end('Bad Request: Missing file parameter');
           return;
         }
 
@@ -260,7 +337,7 @@ export class PlaybackService {
    * Generates a streaming URL for a given lesson
    */
   public async getPlaybackUrl(params: {
-    sourceType: 'local' | 'gdrive';
+    sourceType: 'local' | 'gdrive' | 'telegram';
     localPath?: string;
     remotePath?: string;
     sourceRoot: string;
@@ -315,7 +392,23 @@ export class PlaybackService {
         };
       }
 
-      // 2. If it's a remote Google Drive source
+      // 2. If it's a Telegram source (tg://<chatId>/<msgId>)
+      if ((params.sourceType === 'telegram' || params.remotePath?.startsWith('tg://')) && params.remotePath) {
+        const match = params.remotePath.match(/^tg:\/\/([^/]+)\/(\d+)$/);
+        if (!match) {
+          return { url: '', error: 'Identificador de mensagem Telegram inválido' };
+        }
+        const [, chatId, msgId] = match;
+        const token = crypto.randomBytes(24).toString('hex');
+        this.playbackTokens.set(token, Date.now() + 60 * 60 * 1000);
+        this.prunePlaybackTokens();
+        return {
+          url: `http://127.0.0.1:${this.localServerPort}/telegram?chatId=${encodeURIComponent(chatId)}&msgId=${msgId}&token=${token}`,
+          subtitles
+        };
+      }
+
+      // 3. If it's a remote Google Drive source
       if (params.sourceType === 'gdrive' && params.remotePath) {
         const settings = this.settingsRepo.getAll();
         const rclonePath = settings.rclonePath || 'rclone';
@@ -358,11 +451,22 @@ export class PlaybackService {
    * Generates a streaming/viewable URL for a course material (PDF, etc.)
    */
   public async getMaterialUrl(params: {
-    sourceType: 'local' | 'gdrive';
+    sourceType: 'local' | 'gdrive' | 'telegram';
     filePath: string;
     sourceRoot: string;
   }): Promise<{ url: string; error?: string }> {
     try {
+      if ((params.sourceType === 'telegram' || params.filePath.startsWith('tg://'))) {
+        const match = params.filePath.match(/^tg:\/\/([^/]+)\/(\d+)$/);
+        if (!match) return { url: '', error: 'Caminho Telegram inválido' };
+        const [, chatId, msgId] = match;
+        const token = crypto.randomBytes(24).toString('hex');
+        this.playbackTokens.set(token, Date.now() + 60 * 60 * 1000);
+        this.prunePlaybackTokens();
+        return {
+          url: `http://127.0.0.1:${this.localServerPort}/telegram?chatId=${encodeURIComponent(chatId)}&msgId=${msgId}&token=${token}`
+        };
+      }
       if (params.sourceType === 'local' || (!params.filePath.includes(':') && fs.existsSync(params.filePath))) {
         if (!fs.existsSync(params.filePath)) {
           return { url: '', error: 'Arquivo PDF não encontrado no disco local' };

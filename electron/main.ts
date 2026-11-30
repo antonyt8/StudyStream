@@ -15,6 +15,7 @@ import { registerSettingsIpc } from './ipc/settings.ipc';
 import { registerExplorerIpc } from './ipc/explorer.ipc';
 import { registerFlashcardsIpc } from './ipc/flashcards.ipc';
 import { registerWhisperIpc } from './ipc/whisper.ipc';
+import { registerTelegramIpc } from './ipc/telegram.ipc';
 import { PlaybackService } from './services/playback.service';
 import { CloudBackupService } from './services/cloud-backup.service';
 import { AppLogger } from './services/app-logger';
@@ -110,6 +111,7 @@ async function createWindow() {
   registerExplorerIpc();
   registerFlashcardsIpc();
   registerWhisperIpc();
+  registerTelegramIpc(mainWindow);
 
   // Load URL or File
   if (process.env.VITE_DEV_SERVER_URL) {

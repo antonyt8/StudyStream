@@ -8,6 +8,7 @@ import { LessonsRepository } from '../database/repositories/lessons.repo';
 import { MaterialsRepository } from '../database/repositories/materials.repo';
 import { SettingsRepository } from '../database/repositories/settings.repo';
 import { RcloneService } from './rclone.service';
+import { TelegramService } from './telegram.service';
 import { DatabaseService } from '../database/connection';
 import { ScanProgress } from '../types';
 
@@ -161,6 +162,8 @@ export class LibraryService {
       if (source.source_type === 'local') {
         await this.scanLocalSource(source.root_path, source.id, scanState, progress, onProgress);
         this.reconcileLocalAvailability(source.id, source.root_path);
+      } else if (source.source_type === 'telegram') {
+        await this.scanTelegramSource(source.root_path, source.id, source.name, scanState, progress, onProgress);
       } else {
         await this.scanRemoteSource(source.root_path, source.id, scanState, progress, onProgress);
       }
@@ -262,12 +265,14 @@ export class LibraryService {
             course_id: courseId,
             title: les.title,
             original_path: les.original_path,
-            local_path: les.original_path,
+            local_path: les.remote_path ? undefined : les.original_path,
+            remote_path: les.remote_path,
+            duration_seconds: les.duration_seconds,
             position: les.position,
             file_size: les.file_size,
             media_type: les.media_type || 'video/mp4'
           });
-          this.lessonsRepo.updateAvailability(les.id, fs.existsSync(les.original_path));
+          this.lessonsRepo.updateAvailability(les.id, les.remote_path ? true : fs.existsSync(les.original_path));
         }
       }
 
@@ -815,5 +820,82 @@ export class LibraryService {
         this.pruneObsoleteRecords('materials', courseId, currentMaterialIds);
       }
     });
+  }
+
+  /**
+   * Scans a Telegram channel/group via MTProto and saves videos/PDFs as a course
+   */
+  private async scanTelegramSource(
+    chatId: string,
+    sourceId: string,
+    sourceName: string,
+    scanState: { cancelled: boolean },
+    progress: ScanProgress,
+    onProgress?: (p: ScanProgress) => void
+  ): Promise<void> {
+    const tg = TelegramService.getInstance();
+    const courseTitle = sourceName || `Canal Telegram ${chatId}`;
+    const courseId = this.makeStableId('course', `tg:${chatId}`);
+    progress.currentFolder = courseTitle;
+    if (onProgress) onProgress(progress);
+
+    const mediaItems = await tg.listChannelMedia(chatId, 800);
+    const moduleMap = new Map<string, { title: string; lessons: any[] }>();
+    const materials: Array<{ id: string; course_id: string; module_id?: string; title: string; file_path: string; file_type: string; file_size: number }> = [];
+
+    for (const item of mediaItems) {
+      if (scanState.cancelled) break;
+      progress.filesExamined++;
+      if (item.isVideo) progress.videosFound++;
+
+      // Detect optional #Modulo or "Módulo X" tag in caption, else group into "Aulas do Canal"
+      const modMatch = item.caption.match(/(?:#|m[oó]dulo\s*[:\-]?\s*)([^\n#]{2,50})/i);
+      const moduleTitle = modMatch ? modMatch[1].trim() : 'Aulas do Canal';
+
+      if (!moduleMap.has(moduleTitle)) {
+        moduleMap.set(moduleTitle, { title: moduleTitle, lessons: [] });
+      }
+      const bucket = moduleMap.get(moduleTitle)!;
+      const modId = this.makeStableId('mod', courseId, moduleTitle);
+
+      if (item.isVideo || item.isPdf) {
+        const existing = this.lessonsRepo.getByCourseAndPath(courseId, item.remotePath);
+        const lesId = existing ? existing.id : this.makeStableId('les', courseId, item.remotePath);
+        bucket.lessons.push({
+          id: lesId,
+          title: item.title,
+          original_path: item.remotePath,
+          remote_path: item.remotePath,
+          duration_seconds: item.durationSeconds,
+          position: bucket.lessons.length + 1,
+          file_size: item.fileSize,
+          media_type: item.mimeType
+        });
+      }
+
+      if (item.isPdf) {
+        materials.push({
+          id: this.makeStableId('mat', courseId, item.remotePath),
+          course_id: courseId,
+          module_id: modId,
+          title: item.fileName,
+          file_path: item.remotePath,
+          file_type: 'pdf',
+          file_size: item.fileSize
+        });
+      }
+    }
+
+    if (onProgress) onProgress(progress);
+
+    const modules = Array.from(moduleMap.values()).map((m, idx) => ({
+      id: this.makeStableId('mod', courseId, m.title),
+      title: m.title,
+      position: idx + 1,
+      relative_path: m.title,
+      lessons: m.lessons
+    }));
+
+    this.saveCourseData(courseId, sourceId, courseTitle, `tg://${chatId}`, { modules, materials });
   }
 }

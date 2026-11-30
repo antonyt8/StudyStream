@@ -90,14 +90,41 @@ export const DownloadsPage: React.FC<DownloadsPageProps> = ({ onOpenPlayer }) =>
 
   return (
     <div className="flex-1 overflow-y-auto p-8 space-y-6 select-none">
-      <div>
-        <h2 className="text-2xl font-extrabold text-white tracking-tight flex items-center gap-2">
-          <Download className="w-6 h-6 text-primary-400" />
-          Downloads & Modo Offline
-        </h2>
-        <p className="text-xs text-slate-400 mt-0.5">
-          Acompanhe o download de aulas remotas para estudar mesmo quando estiver sem internet
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-extrabold text-white tracking-tight flex items-center gap-2">
+            <Download className="w-6 h-6 text-primary-400" />
+            Downloads & Modo Offline
+          </h2>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Acompanhe a fila de downloads (máx. 2 simultâneos) para estudar mesmo sem internet
+          </p>
+        </div>
+
+        {downloads.length > 0 && (
+          <div className="flex items-center gap-2">
+            <button
+              onClick={async () => {
+                await window.api?.pauseAllDownloads?.();
+                loadData();
+              }}
+              className="px-3 py-1.5 rounded-lg bg-background-surface border border-border text-xs font-semibold text-slate-300 hover:text-white flex items-center gap-1.5"
+            >
+              <Pause className="w-3.5 h-3.5 text-amber-400" />
+              <span>Pausar Todos</span>
+            </button>
+            <button
+              onClick={async () => {
+                await window.api?.clearCompletedDownloads?.();
+                loadData();
+              }}
+              className="px-3 py-1.5 rounded-lg bg-background-surface border border-border text-xs font-semibold text-slate-300 hover:text-white flex items-center gap-1.5"
+            >
+              <Trash2 className="w-3.5 h-3.5 text-slate-400" />
+              <span>Limpar Concluídos</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {loading ? (

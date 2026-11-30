@@ -1,4 +1,4 @@
-export type SourceType = 'local' | 'gdrive';
+export type SourceType = 'local' | 'gdrive' | 'telegram';
 
 export interface Source {
   id: string;
@@ -254,6 +254,31 @@ export interface AppSettings {
   lastCloudBackupAt?: string;
   whisperPath?: string;
   whisperModelPath?: string;
+  // Telegram MTProto integration
+  telegramApiId?: string;
+  telegramApiHash?: string;
+  telegramSession?: string;
+}
+
+export interface TelegramDialogInfo {
+  id: string;
+  title: string;
+  username?: string;
+  type: 'channel' | 'group' | 'user';
+  participantsCount?: number;
+}
+
+export interface TelegramAuthStatus {
+  configured: boolean;
+  connected: boolean;
+  authorized: boolean;
+  user?: {
+    id: string;
+    firstName?: string;
+    username?: string;
+    phone?: string;
+  };
+  error?: string;
 }
 
 export interface Flashcard {

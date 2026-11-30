@@ -91,6 +91,9 @@ const api = {
   listDownloads: () => ipcRenderer.invoke('downloads:list'),
   startDownload: (lessonId: string) => ipcRenderer.invoke('downloads:start', lessonId),
   startBatchDownload: (lessonIds: string[]) => ipcRenderer.invoke('downloads:start-batch', lessonIds),
+  startCourseDownload: (courseId: string) => ipcRenderer.invoke('downloads:start-course', courseId),
+  pauseAllDownloads: () => ipcRenderer.invoke('downloads:pause-all'),
+  clearCompletedDownloads: () => ipcRenderer.invoke('downloads:clear-completed'),
   cancelDownload: (id: string) => ipcRenderer.invoke('downloads:cancel', id),
   deleteDownload: (id: string) => ipcRenderer.invoke('downloads:delete', id),
   onDownloadProgress: (callback: (progress: any) => void) => {
@@ -157,6 +160,24 @@ const api = {
   searchTranscripts: (courseId: string, query: string) => ipcRenderer.invoke('whisper:search', courseId, query),
   downloadWhisperModel: () => ipcRenderer.invoke('whisper:download-model'),
   installFfmpegWinget: () => ipcRenderer.invoke('whisper:install-ffmpeg'),
+
+  // Telegram MTProto
+  getTelegramAuthStatus: () => ipcRenderer.invoke('telegram:auth-status'),
+  sendTelegramCode: (data: { apiId: number; apiHash: string; phoneNumber: string }) =>
+    ipcRenderer.invoke('telegram:send-code', data),
+  verifyTelegramCode: (data: { code: string; password2FA?: string }) =>
+    ipcRenderer.invoke('telegram:verify-code', data),
+  logoutTelegram: () => ipcRenderer.invoke('telegram:logout'),
+  listTelegramDialogs: () => ipcRenderer.invoke('telegram:list-dialogs'),
+  uploadFileToTelegram: (data: { chatId: string; caption?: string }) =>
+    ipcRenderer.invoke('telegram:upload-file', data),
+  uploadCourseToTelegram: (data: { courseId: string; chatId: string }) =>
+    ipcRenderer.invoke('telegram:upload-course', data),
+  onTelegramUploadProgress: (callback: (data: any) => void) => {
+    const handler = (_: any, data: any) => callback(data);
+    ipcRenderer.on('telegram:upload-progress', handler);
+    return () => ipcRenderer.removeListener('telegram:upload-progress', handler);
+  },
 };
 
 export type WindowApi = typeof api;

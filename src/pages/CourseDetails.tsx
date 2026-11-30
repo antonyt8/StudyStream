@@ -33,7 +33,8 @@ import {
   ChevronsUpDown,
   ChevronLeft,
   Pin,
-  Maximize2
+  Maximize2,
+  Send
 } from 'lucide-react';
 
 interface CourseDetailsProps {
@@ -81,6 +82,13 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
   const [allLists, setAllLists] = useState<CustomList[]>([]);
   const [activeListIds, setActiveListIds] = useState<Set<string>>(new Set());
   const [newListName, setNewListName] = useState('');
+
+  // Telegram upload modal state
+  const [isTgUploadOpen, setIsTgUploadOpen] = useState(false);
+  const [tgDialogs, setTgDialogs] = useState<Array<{ id: string; title: string; type: string }>>([]);
+  const [selectedTgChatId, setSelectedTgChatId] = useState('');
+  const [tgUploading, setTgUploading] = useState(false);
+  const [tgUploadProgressText, setTgUploadProgressText] = useState('');
 
   const loadCourse = async () => {
     try {
@@ -194,23 +202,18 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
 
   const handleDownloadCourse = async () => {
     if (!data?.modules || !window.api) return;
-    const allRemoteLessons: string[] = [];
-    for (const mod of data.modules) {
-      for (const les of mod.lessons || []) {
-        if (les.remote_path && !les.local_path) {
-          allRemoteLessons.push(les.id);
-        }
-      }
-    }
-
-    if (allRemoteLessons.length === 0) {
-      alert('Todas as aulas deste curso já estão disponíveis offline!');
-      return;
-    }
-
     try {
-      const res = await window.api.startBatchDownload(allRemoteLessons);
-      alert(`Download de ${res.queuedCount} aula(s) iniciado! Você pode acompanhar o progresso na aba Downloads.`);
+      const res = window.api.startCourseDownload
+        ? await window.api.startCourseDownload(courseId)
+        : await window.api.startBatchDownload(
+            data.modules.flatMap((m) => (m.lessons || []).filter((l) => l.remote_path && !l.local_path).map((l) => l.id))
+          );
+
+      if (res.queuedCount === 0) {
+        alert('Todas as aulas deste curso já estão disponíveis offline!');
+      } else {
+        alert(`Download de ${res.queuedCount} aula(s) enfileirado (2 por vez)! Acompanhe o progresso na aba Downloads.`);
+      }
     } catch (err: any) {
       alert(`Erro ao iniciar download do curso: ${err.message}`);
     }
@@ -666,6 +669,26 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
             >
               <FileText className="w-3.5 h-3.5 text-primary-400" />
               <span>Anotações (.md)</span>
+            </button>
+
+            <button
+              onClick={async () => {
+                setIsTgUploadOpen(true);
+                setTgUploadProgressText('');
+                if (window.api?.listTelegramDialogs) {
+                  try {
+                    const list = await window.api.listTelegramDialogs();
+                    setTgDialogs(list);
+                    if (list.length > 0 && !selectedTgChatId) setSelectedTgChatId(list[0].id);
+                  } catch (err: any) {
+                    setTgUploadProgressText(err?.message || 'Conecte o Telegram em Configurações primeiro.');
+                  }
+                }
+              }}
+              className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-background border border-border text-xs font-semibold text-sky-300 hover:text-white hover:border-sky-500/50 transition-colors"
+              title="Enviar aulas locais/baixadas deste curso para um canal do Telegram"
+            >
+              <Send className="w-3.5 h-3.5 text-sky-400" />
             </button>
           </div>
 
@@ -1354,6 +1377,91 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
                 className="px-4 py-2 rounded-lg bg-background-elevated hover:bg-slate-700 text-xs font-semibold text-slate-200 transition-colors"
               >
                 Concluir
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Telegram Upload Course Modal */}
+      {isTgUploadOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-background-surface border border-border rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <Send className="w-4 h-4 text-sky-400" />
+                <span>Enviar Curso para Canal do Telegram</span>
+              </h3>
+              <button onClick={() => setIsTgUploadOpen(false)} className="text-slate-400 hover:text-white">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-400">
+              Envia todas as aulas locais ou já baixadas deste curso para o canal/grupo escolhido no seu Telegram.
+            </p>
+
+            {tgDialogs.length > 0 ? (
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Canal / Grupo de Destino</label>
+                <select
+                  value={selectedTgChatId}
+                  onChange={(e) => setSelectedTgChatId(e.target.value)}
+                  className="w-full bg-background border border-border rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500"
+                >
+                  {tgDialogs.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.title} ({d.type})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300">
+                {tgUploadProgressText || 'Nenhum canal encontrado. Conecte sua conta Telegram em Configurações.'}
+              </div>
+            )}
+
+            {tgUploadProgressText && tgDialogs.length > 0 && (
+              <div className="p-2.5 rounded-lg bg-background border border-border text-xs text-sky-300">
+                {tgUploadProgressText}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setIsTgUploadOpen(false)}
+                className="px-4 py-2 rounded-lg bg-background-elevated text-xs font-semibold text-slate-300 hover:text-white"
+              >
+                Fechar
+              </button>
+              <button
+                type="button"
+                disabled={tgUploading || !selectedTgChatId}
+                onClick={async () => {
+                  if (!window.api?.uploadCourseToTelegram || !selectedTgChatId) return;
+                  setTgUploading(true);
+                  setTgUploadProgressText('Preparando envio...');
+                  const unsub = window.api.onTelegramUploadProgress?.((p) => {
+                    if (p.courseId === courseId) {
+                      setTgUploadProgressText(`Enviando aula ${p.currentIndex}/${p.total} (${p.percent}%)...`);
+                    }
+                  });
+                  try {
+                    const res = await window.api.uploadCourseToTelegram({ courseId, chatId: selectedTgChatId });
+                    setTgUploadProgressText(`Concluído! ${res.uploadedCount} aula(s) enviada(s) ao Telegram.`);
+                  } catch (err: any) {
+                    setTgUploadProgressText(`Erro: ${err?.message || 'Falha no envio'}`);
+                  } finally {
+                    if (unsub) unsub();
+                    setTgUploading(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-xs font-semibold text-white flex items-center gap-1.5"
+              >
+                {tgUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                <span>{tgUploading ? 'Enviando...' : 'Iniciar Envio'}</span>
               </button>
             </div>
           </div>
