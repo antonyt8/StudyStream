@@ -1,6 +1,7 @@
 appId: com.studystream.desktop
 productName: StudyStream
 copyright: Copyright © 2026 StudyStream
+npmRebuild: false
 
 directories:
   output: release
