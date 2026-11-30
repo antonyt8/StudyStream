@@ -4,6 +4,7 @@ import { TelegramClient, Api } from 'telegram';
 import { StringSession } from 'telegram/sessions';
 import bigInt from 'big-integer';
 import { SettingsRepository } from '../database/repositories/settings.repo';
+import { DatabaseService } from '../database/connection';
 import { TelegramAuthStatus, TelegramDialogInfo } from '../types';
 
 export interface TelegramMediaEntry {
@@ -181,7 +182,12 @@ export class TelegramService {
 
       const rawSession = (this.client.session as StringSession).save();
       const savedSession = typeof rawSession === 'string' ? rawSession : '';
-      this.settingsRepo.set('telegramSession', savedSession);
+      this.settingsRepo.updateMany({
+        telegramApiId: String(this.pendingApiId),
+        telegramApiHash: this.pendingApiHash,
+        telegramSession: savedSession
+      });
+      DatabaseService.getInstance().saveImmediate();
       this.pendingPhoneCodeHash = null;
       return { success: true };
     } catch (err: any) {

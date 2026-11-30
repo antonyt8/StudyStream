@@ -29,7 +29,14 @@ export class SettingsRepository {
       rcloneVfsReadChunkSize: map['rcloneVfsReadChunkSize'] || '64M',
       rcloneDirCacheTime: map['rcloneDirCacheTime'] || '15m',
       rcloneBandwidthLimit: map['rcloneBandwidthLimit'] || 'off',
-      rcloneBufferChunkStreams: parseInt(map['rcloneBufferChunkStreams'] || '4', 10) || 4
+      rcloneBufferChunkStreams: parseInt(map['rcloneBufferChunkStreams'] || '4', 10) || 4,
+      autoCloudBackup: map['autoCloudBackup'] === 'true',
+      lastCloudBackupAt: map['lastCloudBackupAt'] || '',
+      whisperPath: map['whisperPath'] || '',
+      whisperModelPath: map['whisperModelPath'] || '',
+      telegramApiId: map['telegramApiId'] || '',
+      telegramApiHash: map['telegramApiHash'] || '',
+      telegramSession: map['telegramSession'] || ''
     };
   }
 
