@@ -47,6 +47,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onReScanSource }) =>
   const [cloudBusy, setCloudBusy] = useState<'backup' | 'restore' | null>(null);
   const [cloudFeedback, setCloudFeedback] = useState<{ ok: boolean; message: string } | null>(null);
   const [whisperStatus, setWhisperStatus] = useState<WhisperStatus | null>(null);
+  const [whisperBusy, setWhisperBusy] = useState<'model' | 'ffmpeg' | null>(null);
+  const [whisperFeedback, setWhisperFeedback] = useState<{ ok: boolean; message: string } | null>(null);
 
   const loadData = async () => {
     try {
@@ -872,6 +874,65 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onReScanSource }) =>
               />
             </div>
           </div>
+
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <button
+              type="button"
+              disabled={whisperBusy !== null}
+              onClick={async () => {
+                if (!window.api?.downloadWhisperModel) return;
+                setWhisperBusy('model');
+                setWhisperFeedback(null);
+                try {
+                  const res = await window.api.downloadWhisperModel();
+                  if (res.success && res.modelPath) {
+                    setSettings({ ...settings, whisperModelPath: res.modelPath });
+                    setWhisperFeedback({ ok: true, message: `Modelo salvo em ${res.modelPath}` });
+                  } else {
+                    setWhisperFeedback({ ok: false, message: res.error || 'Falha ao baixar modelo' });
+                  }
+                } finally {
+                  setWhisperBusy(null);
+                }
+              }}
+              className="px-4 py-2 bg-primary-600 hover:bg-primary-500 disabled:opacity-50 text-xs font-semibold text-white rounded-lg flex items-center gap-2 transition-colors shadow-glow"
+            >
+              {whisperBusy === 'model' ? <Loader2 className="w-4 h-4 animate-spin" /> : <DownloadCloud className="w-4 h-4" />}
+              <span>Baixar Modelo ggml-base (~142 MB)</span>
+            </button>
+
+            {!whisperStatus?.ffmpegInstalled && (
+              <button
+                type="button"
+                disabled={whisperBusy !== null}
+                onClick={async () => {
+                  if (!window.api?.installFfmpegWinget) return;
+                  setWhisperBusy('ffmpeg');
+                  setWhisperFeedback(null);
+                  try {
+                    const res = await window.api.installFfmpegWinget();
+                    setWhisperFeedback({ ok: res.success, message: res.message });
+                    if (res.success && window.api.getWhisperStatus) {
+                      window.api.getWhisperStatus().then(setWhisperStatus).catch(() => {});
+                    }
+                  } finally {
+                    setWhisperBusy(null);
+                  }
+                }}
+                className="px-4 py-2 bg-background-elevated hover:bg-background-elevated/80 disabled:opacity-50 border border-border text-xs font-semibold text-slate-200 rounded-lg flex items-center gap-2 transition-colors"
+              >
+                {whisperBusy === 'ffmpeg' ? <Loader2 className="w-4 h-4 animate-spin" /> : <DownloadCloud className="w-4 h-4 text-accent-cyan" />}
+                <span>Instalar FFmpeg via WinGet</span>
+              </button>
+            )}
+          </div>
+
+          {whisperFeedback && (
+            <div className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${whisperFeedback.ok ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-300' : 'bg-rose-500/10 border-rose-500/20 text-rose-300'}`}>
+              {whisperFeedback.ok ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+              <span>{whisperFeedback.message}</span>
+            </div>
+          )}
         </div>
 
         {/* Section 5: Privacidade, Dados Pessoais & Limpeza */}

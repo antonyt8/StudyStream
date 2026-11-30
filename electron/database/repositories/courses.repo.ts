@@ -350,6 +350,55 @@ export class CoursesRepository {
       timestamp_seconds: r.timestamp_seconds !== null && r.timestamp_seconds !== undefined ? Number(r.timestamp_seconds) : undefined
     }));
 
-    return { courses, lessons, notes };
+    // 4. Matched Materials (PDFs, apostilas, docs)
+    const materialRows = this.db.all<any>(`
+      SELECT m.id, m.course_id, c.title AS course_title, m.title, m.file_path, m.file_type
+      FROM materials m
+      JOIN courses c ON c.id = m.course_id
+      WHERE m.title LIKE ? OR m.file_path LIKE ?
+      LIMIT 8
+    `, [term, term]);
+
+    const materials = materialRows.map(r => ({
+      id: r.id,
+      course_id: r.course_id,
+      course_title: r.course_title,
+      title: r.title,
+      file_path: r.file_path,
+      file_type: r.file_type
+    }));
+
+    // 5. Matched Transcripts (Whisper)
+    let transcripts: NonNullable<GlobalSearchResult['transcripts']> = [];
+    try {
+      const trRows = this.db.all<any>(`
+        SELECT t.lesson_id, t.course_id, c.title AS course_title, l.title AS lesson_title, t.plain_text
+        FROM transcripts t
+        JOIN courses c ON c.id = t.course_id
+        JOIN lessons l ON l.id = t.lesson_id
+        WHERE t.plain_text LIKE ?
+        LIMIT 6
+      `, [term]);
+
+      const lowerQ = trimmed.toLowerCase();
+      transcripts = trRows.map(r => {
+        const text = String(r.plain_text || '');
+        const idx = text.toLowerCase().indexOf(lowerQ);
+        const start = Math.max(0, idx - 35);
+        const end = Math.min(text.length, (idx >= 0 ? idx + lowerQ.length : 0) + 65);
+        const snippet = (start > 0 ? '...' : '') + text.slice(start, end) + (end < text.length ? '...' : '');
+        return {
+          lesson_id: r.lesson_id,
+          course_id: r.course_id,
+          course_title: r.course_title,
+          lesson_title: r.lesson_title,
+          snippet
+        };
+      });
+    } catch {
+      // transcripts table might not exist in isolated unit DBs
+    }
+
+    return { courses, lessons, notes, materials, transcripts };
   }
 }

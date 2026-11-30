@@ -22,4 +22,12 @@ export function registerWhisperIpc(): void {
     if (!courseId || !query?.trim()) return [];
     return repo.searchInCourse(courseId, query);
   });
+
+  ipcMain.handle('whisper:download-model', async () => {
+    return whisper.downloadBaseModel();
+  });
+
+  ipcMain.handle('whisper:install-ffmpeg', async () => {
+    return whisper.installFfmpegViaWinget();
+  });
 }

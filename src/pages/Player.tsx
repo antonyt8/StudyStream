@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { Course, CourseModule, CourseMaterial, Lesson, Note, Bookmark, LessonTranscript, TranscriptSegment } from '../types';
+import { AudioSettingsPopover } from '../components/player/AudioSettingsPopover';
+import { SplitPdfPane } from '../components/player/SplitPdfPane';
 import {
   ArrowLeft,
   Play,
@@ -83,6 +85,11 @@ export const Player: React.FC<PlayerProps> = ({
   // Split Screen PDF Viewer state
   const [isSplitView, setIsSplitView] = useState<boolean>(false);
   const [selectedPdfId, setSelectedPdfId] = useState<string>('');
+  const [pdfPage, setPdfPage] = useState<number>(1);
+  const [splitWidthPct, setSplitWidthPct] = useState<number>(() => {
+    const saved = parseInt(localStorage.getItem('studystream_split_width') || '45', 10);
+    return Number.isFinite(saved) && saved >= 28 && saved <= 68 ? saved : 45;
+  });
   const [pdfUrl, setPdfUrl] = useState<string>('');
   const [pdfLoading, setPdfLoading] = useState<boolean>(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
@@ -399,6 +406,31 @@ export const Player: React.FC<PlayerProps> = ({
       return a.title.localeCompare(b.title);
     });
   }, [courseData, lessonId]);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(`studystream_split_pdf_${lessonId}`);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.pdfId) setSelectedPdfId(parsed.pdfId);
+        if (parsed.page) setPdfPage(Math.max(1, Number(parsed.page)));
+      } else {
+        setPdfPage(1);
+      }
+    } catch {
+      setPdfPage(1);
+    }
+  }, [lessonId]);
+
+  useEffect(() => {
+    if (selectedPdfId) {
+      localStorage.setItem(`studystream_split_pdf_${lessonId}`, JSON.stringify({ pdfId: selectedPdfId, page: pdfPage }));
+    }
+  }, [lessonId, selectedPdfId, pdfPage]);
+
+  useEffect(() => {
+    localStorage.setItem('studystream_split_width', String(splitWidthPct));
+  }, [splitWidthPct]);
 
   useEffect(() => {
     if (!isSplitView) return;
@@ -951,74 +983,14 @@ export const Player: React.FC<PlayerProps> = ({
             }`}
           >
             {isPlaybackSettingsOpen && (
-              <div className="absolute bottom-20 right-5 w-64 rounded-xl border border-white/10 bg-slate-950/95 p-3 shadow-2xl backdrop-blur-md space-y-3">
-                <div>
-                  <div className="px-1 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Velocidade de reprodução
-                  </div>
-                  <div className="grid grid-cols-4 gap-1 mt-1">
-                    {[0.75, 1, 1.25, 1.5, 1.75, 2, 2.5].map((sp) => (
-                      <button
-                        key={sp}
-                        onClick={() => {
-                          handleSpeedChange(sp);
-                        }}
-                        className={`rounded-lg px-1.5 py-1.5 text-xs font-bold transition-colors ${
-                          playbackSpeed === sp
-                            ? 'bg-primary-600 text-white'
-                            : 'text-slate-300 hover:bg-white/10 hover:text-white'
-                        }`}
-                      >
-                        {sp}x
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="border-t border-white/10 pt-2.5">
-                  <div className="flex items-center justify-between px-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    <span className="flex items-center gap-1">
-                      <SlidersHorizontal className="w-3 h-3 text-accent-cyan" />
-                      Volume Boost
-                    </span>
-                    <span className="text-accent-cyan font-mono">{Math.round(volumeBoost * 100)}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={1}
-                    max={3}
-                    step={0.1}
-                    value={volumeBoost}
-                    onChange={(e) => setVolumeBoost(parseFloat(e.target.value))}
-                    className="w-full h-1.5 mt-2 bg-white/15 rounded-full appearance-none cursor-pointer accent-cyan-400"
-                  />
-                  <div className="flex justify-between text-[9px] text-slate-500 mt-1 px-0.5">
-                    <button onClick={() => setVolumeBoost(1)} className="hover:text-white">100%</button>
-                    <button onClick={() => setVolumeBoost(1.5)} className="hover:text-white">150%</button>
-                    <button onClick={() => setVolumeBoost(2)} className="hover:text-white">200%</button>
-                    <button onClick={() => setVolumeBoost(3)} className="hover:text-white">300%</button>
-                  </div>
-                </div>
-
-                <div className="border-t border-white/10 pt-2.5 flex items-center justify-between px-1">
-                  <div>
-                    <div className="text-xs font-semibold text-white">Realce de Voz</div>
-                    <div className="text-[10px] text-slate-400">Equalizador para aulas baixas</div>
-                  </div>
-                  <button
-                    onClick={() => setVocalClarity((v) => !v)}
-                    className={`w-10 h-5 rounded-full transition-colors p-0.5 ${
-                      vocalClarity ? 'bg-primary-600' : 'bg-slate-700'
-                    }`}
-                  >
-                    <div
-                      className={`w-4 h-4 rounded-full bg-white transition-transform ${
-                        vocalClarity ? 'translate-x-5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
-              </div>
+              <AudioSettingsPopover
+                playbackSpeed={playbackSpeed}
+                onSpeedChange={handleSpeedChange}
+                volumeBoost={volumeBoost}
+                onVolumeBoostChange={setVolumeBoost}
+                vocalClarity={vocalClarity}
+                onToggleVocalClarity={() => setVocalClarity((v) => !v)}
+              />
             )}
 
             {/* Timeline Range Slider with Visual Interactive Markers & Buffer Bar */}
@@ -1260,79 +1232,24 @@ export const Player: React.FC<PlayerProps> = ({
           </div>
         </div>
 
-        {/* Split Screen Integrated PDF Viewer Pane */}
+        {/* Split Screen Integrated PDF Viewer Pane (Resizable + Page Memory) */}
         {isSplitView && (
-          <div className="w-1/2 min-w-[380px] bg-slate-950 border-l border-border flex flex-col h-full z-20 shrink-0">
-            <div className="h-12 px-3 bg-background-subtle border-b border-border flex items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-2 min-w-0 flex-1">
-                <FileText className="w-4 h-4 text-rose-400 shrink-0" />
-                {pdfMaterials.length > 0 ? (
-                  <select
-                    value={selectedPdfId}
-                    onChange={(e) => setSelectedPdfId(e.target.value)}
-                    className="bg-background border border-border rounded-lg px-2.5 py-1 text-xs text-slate-200 focus:outline-none focus:border-primary-500 truncate max-w-full flex-1"
-                  >
-                    {pdfMaterials.map((mat) => (
-                      <option key={mat.id} value={mat.id}>
-                        {mat.title}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <span className="text-xs text-slate-400 truncate">Nenhuma apostila PDF encontrada neste curso</span>
-                )}
-              </div>
-
-              <div className="flex items-center gap-1 shrink-0">
-                {selectedPdfId && (
-                  <button
-                    onClick={() => {
-                      const mat = pdfMaterials.find(m => m.id === selectedPdfId);
-                      if (mat && window.api?.openPath) {
-                        window.api.openPath(mat.file_path);
-                      }
-                    }}
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
-                    title="Abrir PDF no aplicativo padrão"
-                  >
-                    <ExternalLink className="w-4 h-4" />
-                  </button>
-                )}
-                <button
-                  onClick={() => setIsSplitView(false)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
-                  title="Fechar Split Screen"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex-1 relative bg-slate-900 overflow-hidden flex items-center justify-center">
-              {pdfLoading ? (
-                <div className="flex flex-col items-center gap-2 text-slate-400">
-                  <Loader2 className="w-6 h-6 animate-spin text-primary-500" />
-                  <span className="text-xs">Carregando apostila PDF...</span>
-                </div>
-              ) : pdfError ? (
-                <div className="p-6 text-center space-y-2 max-w-sm">
-                  <AlertTriangle className="w-8 h-8 text-amber-400 mx-auto" />
-                  <p className="text-xs text-slate-300">{pdfError}</p>
-                </div>
-              ) : pdfUrl ? (
-                <iframe
-                  src={pdfUrl}
-                  title="Visualizador de Apostila PDF"
-                  className="w-full h-full border-0 bg-slate-900"
-                />
-              ) : (
-                <div className="p-6 text-center space-y-2 max-w-xs text-slate-400">
-                  <FileText className="w-10 h-10 mx-auto opacity-40" />
-                  <p className="text-xs">Selecione um PDF acima ou adicione apostilas na pasta do curso para estudar lado a lado.</p>
-                </div>
-              )}
-            </div>
-          </div>
+          <SplitPdfPane
+            pdfMaterials={pdfMaterials}
+            selectedPdfId={selectedPdfId}
+            onSelectPdf={(id) => {
+              setSelectedPdfId(id);
+              setPdfPage(1);
+            }}
+            pdfPage={pdfPage}
+            onPageChange={setPdfPage}
+            pdfUrl={pdfUrl}
+            pdfLoading={pdfLoading}
+            pdfError={pdfError}
+            widthPct={splitWidthPct}
+            onWidthPctChange={setSplitWidthPct}
+            onClose={() => setIsSplitView(false)}
+          />
         )}
 
         {!isSidebarOpen && (

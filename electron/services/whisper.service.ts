@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import https from 'node:https';
 import { spawn } from 'node:child_process';
+import { app } from 'electron';
 import { SettingsRepository } from '../database/repositories/settings.repo';
 import { LessonsRepository } from '../database/repositories/lessons.repo';
 import { CoursesRepository } from '../database/repositories/courses.repo';
@@ -120,7 +122,7 @@ export class WhisperService {
     });
   }
 
-  private parseVttToSegments(vtt: string): { segments: TranscriptSegment[]; plainText: string } {
+  public parseVttToSegments(vtt: string): { segments: TranscriptSegment[]; plainText: string } {
     const lines = vtt.replace(/\r\n/g, '\n').split('\n');
     const segments: TranscriptSegment[] = [];
 
@@ -212,9 +214,10 @@ export class WhisperService {
         path.basename(status.whisperPath).toLowerCase().includes('main');
 
       if (isWhisperCpp) {
-        const modelPath = settings.whisperModelPath || '';
+        const defaultModel = path.join(app?.getPath('userData') || os.tmpdir(), 'whisper-models', 'ggml-base.bin');
+        const modelPath = settings.whisperModelPath || (fs.existsSync(defaultModel) ? defaultModel : '');
         if (!modelPath || !fs.existsSync(modelPath)) {
-          throw new Error('Configure o caminho do modelo GGML do Whisper (ex: ggml-base.bin) em Configurações.');
+          throw new Error('Configure ou baixe o modelo GGML do Whisper (ggml-base.bin) em Configurações.');
         }
         const wRes = await this.runProcess(status.whisperPath, [
           '-m', modelPath,
@@ -262,6 +265,75 @@ export class WhisperService {
       } catch {
         // ignore cleanup
       }
+    }
+  }
+
+  public async downloadBaseModel(): Promise<{ success: boolean; modelPath?: string; error?: string }> {
+    const modelsDir = path.join(app?.getPath('userData') || path.join(os.homedir(), '.studystream'), 'whisper-models');
+    fs.mkdirSync(modelsDir, { recursive: true });
+    const destPath = path.join(modelsDir, 'ggml-base.bin');
+
+    if (fs.existsSync(destPath) && fs.statSync(destPath).size > 50 * 1024 * 1024) {
+      this.settingsRepo.set('whisperModelPath', destPath);
+      return { success: true, modelPath: destPath };
+    }
+
+    const url = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin';
+    const tempPath = `${destPath}.tmp`;
+
+    const downloadWithRedirects = (targetUrl: string, redirectsLeft = 5): Promise<void> =>
+      new Promise((resolve, reject) => {
+        https
+          .get(targetUrl, (res) => {
+            if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirectsLeft > 0) {
+              res.resume();
+              downloadWithRedirects(res.headers.location, redirectsLeft - 1).then(resolve, reject);
+              return;
+            }
+            if (res.statusCode !== 200) {
+              reject(new Error(`Falha ao baixar modelo (HTTP ${res.statusCode})`));
+              return;
+            }
+            const file = fs.createWriteStream(tempPath);
+            res.pipe(file);
+            file.on('finish', () => {
+              file.close(() => {
+                fs.renameSync(tempPath, destPath);
+                resolve();
+              });
+            });
+            file.on('error', (err) => {
+              try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch {}
+              reject(err);
+            });
+          })
+          .on('error', reject);
+      });
+
+    try {
+      await downloadWithRedirects(url);
+      this.settingsRepo.set('whisperModelPath', destPath);
+      return { success: true, modelPath: destPath };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Erro ao baixar modelo Whisper' };
+    }
+  }
+
+  public async installFfmpegViaWinget(): Promise<{ success: boolean; message: string }> {
+    if (process.platform !== 'win32') {
+      return { success: false, message: 'Instalação assistida via WinGet disponível apenas no Windows.' };
+    }
+    try {
+      const res = await this.runProcess('winget', [
+        'install', '--id', 'Gyan.FFmpeg', '-e',
+        '--accept-package-agreements', '--accept-source-agreements'
+      ]);
+      if (res.code === 0) {
+        return { success: true, message: 'FFmpeg instalado com sucesso via WinGet! Reinicie o app para atualizar o PATH.' };
+      }
+      return { success: false, message: res.stderr.trim() || res.stdout.trim() || `WinGet retornou código ${res.code}` };
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'WinGet não encontrado no sistema.' };
     }
   }
 }

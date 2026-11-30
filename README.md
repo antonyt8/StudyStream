@@ -14,27 +14,26 @@ O **StudyStream Desktop** é uma aplicação desktop nativa para Windows desenvo
   - Indexação remota veloz em lote via comandos estruturados `lsjson`.
   - Servidor local loopback HTTP com suporte a **HTTP Range (Status 206 Partial Content)**, permitindo busca na linha do tempo (seek) de arquivos no Google Drive sem baixar o vídeo inteiro antes de iniciar a reprodução.
 - **Player de Vídeo Profissional**:
-  - Reprodução fluida de arquivos locais (.mp4, .mkv, .webm, .mov, etc.) e remotos.
-  - Controle de velocidade (0.75x, 1x, 1.25x, 1.5x, 2x).
+  - Reprodução fluida de arquivos locais (.mp4, .mkv, .webm, .mov, etc.) e remotos, com launcher em 1 clique para **VLC / MPV / PotPlayer**.
+  - Controle de velocidade (0.75x, 1x, 1.25x, 1.5x, 1.75x, 2x, 2.5x).
+  - **Volume Boost até 300% & Realce de Voz (Equalizador)** via Web Audio API com compressor dinâmico.
+  - **Visualizador de PDF Integrado & Split Screen Redimensionável**: Estude o vídeo e a apostila PDF lado a lado com memória da última página lida.
   - Atalhos de teclado (Espaço para Play/Pause, Setas para avançar/retroceder e volume, F para tela cheia, N/P para próxima/anterior).
-  - Retomada automática da posição onde parou.
-  - Conclusão automática inteligente ao atingir 90% do vídeo.
-- **Modo de Estudo & Anotações**:
-  - Anotações vinculadas ao segundo exato da aula.
-  - Marcadores de momentos-chave com navegação instantânea.
-  - Painel lateral integrado ao reprodutor.
-- **Produtividade & Estatísticas**:
-  - Metas diárias e semanais de estudo em minutos.
-  - Cronômetro de tempo efetivamente estudado por sessão (não conta quando pausado).
-  - Sequência de dias consecutivos estudados (streaks).
-  - Lista de tarefas de estudo vinculadas a cursos com prazos.
+  - Retomada automática da posição onde parou e conclusão inteligente ao atingir 90% do vídeo.
+- **Modo de Estudo, Flashcards SRS & Transcrição Local**:
+  - Anotações vinculadas ao segundo exato da aula com captura de print da tela e exportação Markdown (`.md`).
+  - **Flashcards SRS (Algoritmo SM-2 estilo Anki)**: Criação direta a partir das anotações/prints e central de revisão diária.
+  - **Transcrição Local (Whisper IA)**: Geração de legendas `.vtt` offline, busca por palavras faladas e setup assistido (download de modelo `ggml-base` e FFmpeg via WinGet).
+- **Produtividade, Busca Global & Estatísticas**:
+  - **Heatmap Anual de Consistência (365 dias estilo GitHub)** e **Gráfico Semanal (Seg–Dom)** no Dashboard.
+  - Metas diárias e semanais, cronômetro de tempo líquido estudado, ofensiva (streaks) e lista de tarefas.
+  - **Busca Global (`Ctrl + K`)** abrangendo cursos, aulas, anotações, apostilas PDF e transcrições.
 - **Modo Offline & Downloads**:
   - Fila de downloads assíncronos com taxa de transferência e porcentagem em tempo real.
   - Associação automática do arquivo baixado à aula existente para visualização sem internet.
-- **Persistência Confiável com SQLite**:
-  - Arquivo local de banco de dados (`studystream.db`) salvo no diretório de dados do usuário (`%APPDATA%/StudyStream`).
-  - Transações ACID completas e migrações versionadas.
-  - Ferramentas integradas para criação de backup (.db), restauração com validação e verificação de integridade SQLite (`PRAGMA integrity_check`).
+- **Persistência Confiável & Backup Automático em Nuvem**:
+  - Banco SQLite (`studystream.db`) com transações ACID, migrações versionadas e verificação de integridade (`PRAGMA integrity_check`).
+  - **Backup Automático no Google Drive** via Rclone (`.studystream_backup/studystream.db`) com restauração em 1 clique.
 
 ---
 
@@ -60,12 +59,17 @@ studystream/
 │   │   ├── goals.ipc.ts
 │   │   ├── tasks.ipc.ts
 │   │   ├── downloads.ipc.ts
+│   │   ├── explorer.ipc.ts
+│   │   ├── flashcards.ipc.ts
 │   │   ├── rclone.ipc.ts
-│   │   └── settings.ipc.ts
+│   │   ├── settings.ipc.ts
+│   │   └── whisper.ipc.ts
 │   ├── services/
 │   │   ├── library.service.ts     # Varredura recursiva e ordenação natural
 │   │   ├── rclone.service.ts      # Integração segura com Rclone (execução sem shell injection)
-│   │   └── playback.service.ts    # Servidor loopback HTTP 206 Partial Content
+│   │   ├── playback.service.ts    # Servidor loopback HTTP 206 Partial Content e PDFs
+│   │   ├── cloud-backup.service.ts # Backup e restauração automática no Google Drive
+│   │   └── whisper.service.ts     # Transcrição local offline com Whisper + FFmpeg
 │   └── security/
 │       └── path-validation.ts     # Proteção contra Path Traversal e validação de raízes
 │
@@ -75,25 +79,29 @@ studystream/
 │   ├── types/                     # Interfaces TypeScript do domínio
 │   ├── styles/                    # Design System (Tailwind CSS, Glassmorphism)
 │   ├── components/
-│   │   ├── layout/                # Sidebar, Header
-│   │   ├── courses/               # CourseCard
-│   │   └── library/               # AddSourceModal, ScanProgressModal
+│   │   ├── layout/                # Sidebar, Header (Busca Global)
+│   │   ├── dashboard/             # StudyHeatmap, WeeklyChart
+│   │   ├── courses/               # CourseCard, CourseMaterialsTab
+│   │   ├── player/                # SplitPdfPane, AudioSettingsPopover
+│   │   └── library/               # AddSourceModal, FolderExplorer, ScanProgressModal
 │   └── pages/
-│       ├── Dashboard.tsx          # Painel principal de boas-vindas e estatísticas
+│       ├── Dashboard.tsx          # Painel principal, heatmap anual e gráfico semanal
 │       ├── Library.tsx            # Catálogo de cursos com busca e filtros
-│       ├── CourseDetails.tsx      # Detalhes, módulos em acordeão e aulas
-│       ├── Player.tsx             # Player de vídeo com anotações e marcadores
+│       ├── CourseDetails.tsx      # Detalhes, abas, paginação de materiais e notas
+│       ├── Player.tsx             # Player com Split Screen PDF, Volume Boost, notas e Whisper
+│       ├── Flashcards.tsx         # Central de Flashcards SRS (algoritmo SM-2)
 │       ├── Notes.tsx              # Central global de anotações
 │       ├── StudyHistory.tsx       # Tabela de sessões de estudo
 │       ├── Goals.tsx              # Metas diárias/semanais e tarefas
 │       ├── Downloads.tsx          # Gerenciador de downloads offline
-│       └── Settings.tsx           # Configurações, Rclone e banco de dados
+│       └── Settings.tsx           # Configurações, Rclone, Cloud Backup e Whisper
 │
 ├── tests/                         # Testes automatizados (Vitest)
 │   ├── security.test.ts
 │   ├── database.test.ts
 │   ├── library.test.ts
-│   └── rclone.test.ts
+│   ├── rclone.test.ts
+│   └── services.test.ts
 │
 ├── package.json
 ├── electron-builder.yml           # Configuração de empacotamento Windows / NSIS
@@ -192,11 +200,12 @@ O projeto conta com um conjunto completo de testes automatizados com 100% de apr
 
 | Arquivo de Teste | Suíte | Resultados |
 |---|---|---|
-| `tests/security.test.ts` | Validação de caminhos, rejeição de path traversal e caracteres proibidos | 4/4 Aprovados |
-| `tests/database.test.ts` | Schema SQLite, Repositórios, Auto-conclusão 90%, Streaks, Notas, Metas, Backup, Materiais, Listas e Pesquisa Global | 13/13 Aprovados |
-| `tests/library.test.ts` | Indexador de diretórios locais, agrupamento Módulos/Aulas e ordenação natural | 1/1 Aprovados |
+| `tests/security.test.ts` | Validação de caminhos, rejeição de path traversal e caracteres proibidos | 5/5 Aprovados |
+| `tests/database.test.ts` | Schema SQLite, Repositórios, Auto-conclusão 90%, Streaks, Notas, Flashcards SM-2, Heatmap, Gráfico Semanal e Pesquisa Global | 15/15 Aprovados |
+| `tests/library.test.ts` | Indexador de diretórios locais, agrupamento Módulos/Aulas e ordenação natural | 4/4 Aprovados |
 | `tests/rclone.test.ts` | Detecção da versão instalada do Rclone e listagem segura de remotes (`gdrive:`) | 2/2 Aprovados |
-| **Total** | **Testes de Integração e Unidade** | **20/20 Aprovados (100%)** |
+| `tests/services.test.ts` | Parser WebVTT do Whisper, diagnóstico de binários e Backup/Restauração em Nuvem (Rclone mock) | 3/3 Aprovados |
+| **Total** | **Testes de Integração e Unidade** | **29/29 Aprovados (100%)** |
 
 ---
 

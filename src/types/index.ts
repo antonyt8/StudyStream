@@ -381,6 +381,21 @@ export interface GlobalSearchResult {
     content: string;
     timestamp_seconds?: number;
   }>;
+  materials?: Array<{
+    id: string;
+    course_id: string;
+    course_title: string;
+    title: string;
+    file_path: string;
+    file_type: string;
+  }>;
+  transcripts?: Array<{
+    lesson_id: string;
+    course_id: string;
+    course_title: string;
+    lesson_title: string;
+    snippet: string;
+  }>;
 }
 
 export interface ExplorerFolderItem {

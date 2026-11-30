@@ -155,6 +155,8 @@ const api = {
   getLessonTranscript: (lessonId: string) => ipcRenderer.invoke('whisper:get-transcript', lessonId),
   transcribeLesson: (lessonId: string) => ipcRenderer.invoke('whisper:transcribe-lesson', lessonId),
   searchTranscripts: (courseId: string, query: string) => ipcRenderer.invoke('whisper:search', courseId, query),
+  downloadWhisperModel: () => ipcRenderer.invoke('whisper:download-model'),
+  installFfmpegWinget: () => ipcRenderer.invoke('whisper:install-ffmpeg'),
 };
 
 export type WindowApi = typeof api;

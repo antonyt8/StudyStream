@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Search, Plus, Flame, Clock, BookOpen, Play, FileText, X, ArrowRight, Loader2 } from 'lucide-react';
+import { Search, Plus, Flame, Clock, BookOpen, Play, FileText, X, ArrowRight, Loader2, Mic, FolderArchive } from 'lucide-react';
 import { GlobalSearchResult } from '../../types';
 
 interface HeaderProps {
@@ -64,7 +64,11 @@ export const Header: React.FC<HeaderProps> = ({
   }, []);
 
   const totalHits = results
-    ? results.courses.length + results.lessons.length + results.notes.length
+    ? results.courses.length +
+      results.lessons.length +
+      results.notes.length +
+      (results.materials?.length || 0) +
+      (results.transcripts?.length || 0)
     : 0;
 
   const handleClear = () => {
@@ -81,7 +85,7 @@ export const Header: React.FC<HeaderProps> = ({
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
-            placeholder="Pesquisar cursos, aulas, professores, anotações..."
+            placeholder="Pesquisar cursos, aulas, PDFs, transcrições, notas..."
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             onFocus={() => {
@@ -212,6 +216,71 @@ export const Header: React.FC<HeaderProps> = ({
                           {Math.floor(n.timestamp_seconds / 60)}:{(n.timestamp_seconds % 60 < 10 ? '0' : '')}{Math.floor(n.timestamp_seconds % 60)}
                         </span>
                       )}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Materials Category (PDFs / Apostilas) */}
+              {results.materials && results.materials.length > 0 && (
+                <div className="space-y-1 pt-1">
+                  <div className="px-3 pt-1 text-[10px] font-bold uppercase tracking-wider text-rose-400 flex items-center gap-1.5">
+                    <FolderArchive className="w-3.5 h-3.5" />
+                    <span>Materiais & Apostilas ({results.materials.length})</span>
+                  </div>
+                  {results.materials.map((m) => (
+                    <button
+                      key={m.id}
+                      onClick={() => {
+                        setIsDropdownOpen(false);
+                        window.api?.openPath(m.file_path);
+                      }}
+                      className="w-full text-left p-2.5 rounded-xl hover:bg-background-elevated transition-colors flex items-center justify-between group"
+                    >
+                      <div className="min-w-0 pr-2">
+                        <div className="text-xs font-semibold text-slate-100 group-hover:text-rose-300 truncate">
+                          {m.title}
+                        </div>
+                        <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                          {m.course_title} • {m.file_type.toUpperCase()}
+                        </div>
+                      </div>
+                      <span className="text-[10px] px-2 py-0.5 rounded bg-rose-500/15 text-rose-300 shrink-0">
+                        Abrir
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Transcripts Category (Whisper) */}
+              {results.transcripts && results.transcripts.length > 0 && (
+                <div className="space-y-1 pt-1">
+                  <div className="px-3 pt-1 text-[10px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                    <Mic className="w-3.5 h-3.5" />
+                    <span>Falas Transcritas ({results.transcripts.length})</span>
+                  </div>
+                  {results.transcripts.map((t) => (
+                    <button
+                      key={t.lesson_id}
+                      onClick={() => {
+                        setIsDropdownOpen(false);
+                        onOpenPlayer?.(t.course_id, t.lesson_id);
+                      }}
+                      className="w-full text-left p-2.5 rounded-xl hover:bg-background-elevated transition-colors flex items-center justify-between group"
+                    >
+                      <div className="min-w-0 pr-2">
+                        <div className="text-xs font-semibold text-slate-100 group-hover:text-emerald-300 truncate">
+                          {t.lesson_title}
+                        </div>
+                        <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                          {t.course_title}
+                        </div>
+                        <p className="text-[11px] text-slate-400 line-clamp-1 mt-0.5 italic">
+                          "{t.snippet}"
+                        </p>
+                      </div>
+                      <ArrowRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-emerald-400 shrink-0" />
                     </button>
                   ))}
                 </div>

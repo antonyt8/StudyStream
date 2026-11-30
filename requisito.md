@@ -512,20 +512,13 @@ Suíte de testes automatizados com **Vitest**:
 - Otimização de streaming com chunks de 8MB, conexões paralelas e pré-buffer da próxima aula.
 - Launcher híbrido para reprodutor externo (VLC / MPV).
 
-### Fase 8: Estudo Imersivo & Visualizador de PDF (Próxima Etapa)
-- Visualizador interno de apostilas PDF.
-- Modo Split Screen (Vídeo + Apostila lado a lado na mesma janela).
-- Salvar automaticamente a última página lida da apostila de cada aula.
+### Fases 8 a 11 (Concluídas)
+- **Visualizador de PDF Integrado & Modo Dividido (Split Screen)**: Leitor de PDF lado a lado com divisória redimensionável e memória da última apostila/página por aula.
+- **Áudio & Volume Boost**: Web Audio API com ganho ajustável até 300%, compressor dinâmico e filtro de realce vocal.
+- **Retenção Máxima (SRS & Anki Integrado)**: Central de Flashcards com algoritmo SM-2 e criação em 1 clique a partir de anotações e prints.
+- **Produtividade & Métricas Avançadas**: Heatmap anual de consistência (estilo GitHub), Gráfico Semanal no Dashboard, Busca Global ampliada (PDFs + Transcrições) e Backup Automático em Nuvem no Google Drive.
+- **Transcrição Local (Whisper IA)**: Extração via FFmpeg, transcrição offline com busca de falas e setup assistido no Windows.
 
-### Fase 9: Áudio & Volume Boost
-- Web Audio API com ganho ajustável até 300% para aulas antigas com som baixo.
-- Filtro equalizador para realce de frequências de voz humana.
-
-### Fase 10: Retenção Máxima (SRS & Anki Integrado)
-- Central de Flashcards com repetição espaçada.
-- Criação rápida de cards a partir de qualquer anotação ou print com 1 clique.
-
-### Fase 11: Produtividade & Métricas Avançadas
-- Heatmap de consistência anual (estilo GitHub) no Dashboard.
+### Fase 12: Próximas Expansões
 - Temporizador Pomodoro integrado na barra do player com pausas automáticas.
-- Backup automático em nuvem do banco `studystream.db` no Google Drive.
+- Ciclo de Estudos semanal por matéria e geração de simulados via IA local.
