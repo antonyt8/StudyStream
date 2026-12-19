@@ -9,14 +9,24 @@ export default defineConfig({
     electron({
       main: {
         entry: 'electron/main.ts',
+        onstart(args) {
+          delete process.env.ELECTRON_RUN_AS_NODE;
+          args.startup();
+        },
         vite: {
+          plugins: [
+            {
+              name: 'force-cjs-main',
+              config(cfg) {
+                if (cfg.build?.lib) {
+                  cfg.build.lib.formats = ['cjs'];
+                  cfg.build.lib.fileName = () => 'main.cjs';
+                }
+              }
+            }
+          ],
           build: {
             outDir: 'dist-electron',
-            lib: {
-              entry: 'electron/main.ts',
-              formats: ['cjs'],
-              fileName: () => 'main.cjs'
-            },
             rollupOptions: {
               external: ['sql.js']
             }
