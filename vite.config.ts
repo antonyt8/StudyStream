@@ -12,6 +12,11 @@ export default defineConfig({
         vite: {
           build: {
             outDir: 'dist-electron',
+            lib: {
+              entry: 'electron/main.ts',
+              formats: ['cjs'],
+              fileName: () => 'main.cjs'
+            },
             rollupOptions: {
               external: ['sql.js']
             }

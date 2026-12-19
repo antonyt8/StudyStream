@@ -21,7 +21,7 @@ extraResources:
     to: assets/icon.ico
 
 extraMetadata:
-  main: dist-electron/main.js
+  main: dist-electron/main.cjs
 
 win:
   sign: null

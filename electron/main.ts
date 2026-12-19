@@ -20,9 +20,10 @@ import { PlaybackService } from './services/playback.service';
 import { CloudBackupService } from './services/cloud-backup.service';
 import { AppLogger } from './services/app-logger';
 
-// ESM dirname resolution
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+// Dirname resolution (works in both CJS and ESM builds)
+const resolvedDirname = typeof __dirname !== 'undefined'
+  ? __dirname
+  : path.dirname(fileURLToPath(import.meta.url));
 const logger = AppLogger.getInstance();
 
 process.on('uncaughtException', (err) => {
@@ -44,9 +45,9 @@ app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport');
 let mainWindow: BrowserWindow | null = null;
 
 async function createWindow() {
-  const preloadCjs = path.join(__dirname, 'preload.cjs');
-  const preloadMjs = path.join(__dirname, 'preload.mjs');
-  const preloadJs = path.join(__dirname, 'preload.js');
+  const preloadCjs = path.join(resolvedDirname, 'preload.cjs');
+  const preloadMjs = path.join(resolvedDirname, 'preload.mjs');
+  const preloadJs = path.join(resolvedDirname, 'preload.js');
   const preloadPath = fs.existsSync(preloadCjs)
     ? preloadCjs
     : (fs.existsSync(preloadMjs) ? preloadMjs : preloadJs);
@@ -54,7 +55,7 @@ async function createWindow() {
   console.log('Preload path resolved:', preloadPath, 'exists:', fs.existsSync(preloadPath));
 
   const iconCandidates = [
-    path.join(__dirname, '../assets/icon.ico'),
+    path.join(resolvedDirname, '../assets/icon.ico'),
     path.join(process.resourcesPath || '', 'assets/icon.ico')
   ];
   const iconPath = iconCandidates.find((p) => p && fs.existsSync(p));
@@ -117,7 +118,7 @@ async function createWindow() {
   if (process.env.VITE_DEV_SERVER_URL) {
     mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
   } else {
-    const indexPath = path.join(__dirname, '../dist/index.html');
+    const indexPath = path.join(resolvedDirname, '../dist/index.html');
     mainWindow.loadFile(indexPath);
   }
 

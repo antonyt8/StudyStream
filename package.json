@@ -2,7 +2,7 @@
   "name": "studystream-desktop",
   "version": "1.0.0",
   "description": "Plataforma monolítica de estudos, cursos e streaming pessoal",
-  "main": "dist-electron/main.js",
+  "main": "dist-electron/main.cjs",
   "type": "module",
   "scripts": {
     "dev": "vite",
