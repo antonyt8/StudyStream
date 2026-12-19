@@ -25,6 +25,26 @@ export const Header: React.FC<HeaderProps> = ({
   const [isSearching, setIsSearching] = useState(false);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Global keyboard shortcut Ctrl+K / Cmd+K to focus search
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        if (results && totalHits > 0) {
+          setIsDropdownOpen(true);
+        }
+      } else if (e.key === 'Escape' && document.activeElement === searchInputRef.current) {
+        setIsDropdownOpen(false);
+        searchInputRef.current?.blur();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [results]);
 
   // Debounced live global search
   useEffect(() => {
@@ -84,6 +104,7 @@ export const Header: React.FC<HeaderProps> = ({
         <div className="relative">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
+            ref={searchInputRef}
             type="text"
             placeholder="Pesquisar cursos, aulas, PDFs, transcrições, notas..."
             value={searchQuery}
@@ -91,8 +112,13 @@ export const Header: React.FC<HeaderProps> = ({
             onFocus={() => {
               if (results && totalHits > 0) setIsDropdownOpen(true);
             }}
-            className="w-full bg-background-surface/90 border border-border text-sm text-slate-100 rounded-lg pl-10 pr-9 py-2 focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-500 transition-all placeholder:text-slate-500 shadow-sm"
+            className="w-full bg-background-surface/90 border border-border text-sm text-slate-100 rounded-lg pl-10 pr-16 py-2 focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-500 transition-all placeholder:text-slate-500 shadow-sm"
           />
+          {!searchQuery && (
+            <kbd className="hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-border/80 bg-background text-[10px] font-mono text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none">
+              Ctrl+K
+            </kbd>
+          )}
           {searchQuery && (
             <button
               onClick={handleClear}

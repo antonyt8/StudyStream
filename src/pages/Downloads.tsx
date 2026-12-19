@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { DownloadItem } from '../types';
 import { Download, CheckCircle2, AlertCircle, Loader2, Trash2, Play, RotateCcw, Pause } from 'lucide-react';
+import { useFeedback } from '../components/common/FeedbackProvider';
 
 interface DownloadsPageProps {
   onOpenPlayer: (courseId: string, lessonId: string) => void;
 }
 
 export const DownloadsPage: React.FC<DownloadsPageProps> = ({ onOpenPlayer }) => {
+  const { toast } = useFeedback();
   const [downloads, setDownloads] = useState<DownloadItem[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -67,7 +69,7 @@ export const DownloadsPage: React.FC<DownloadsPageProps> = ({ onOpenPlayer }) =>
       await window.api.startDownload(lessonId);
       loadData();
     } catch (err: any) {
-      alert(`Erro ao reiniciar download: ${err.message}`);
+      toast.error(err.message, 'Erro ao reiniciar download');
     }
   };
 

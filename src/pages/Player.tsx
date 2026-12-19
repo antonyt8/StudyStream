@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { Course, CourseModule, CourseMaterial, Lesson, Note, Bookmark, LessonTranscript, TranscriptSegment } from '../types';
 import { AudioSettingsPopover } from '../components/player/AudioSettingsPopover';
 import { SplitPdfPane } from '../components/player/SplitPdfPane';
+import { useFeedback } from '../components/common/FeedbackProvider';
 import {
   ArrowLeft,
   Play,
@@ -61,6 +62,7 @@ export const Player: React.FC<PlayerProps> = ({
   onBack,
   onSelectLesson
 }) => {
+  const { toast } = useFeedback();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -738,10 +740,10 @@ export const Player: React.FC<PlayerProps> = ({
       try {
         const res = await window.api.openInExternalPlayer(lessonId);
         if (!res.success) {
-          alert(`Não foi possível abrir no player externo: ${res.error || 'Erro desconhecido'}`);
+          toast.error(res.error || 'Erro desconhecido', 'Não foi possível abrir no player externo');
         }
       } catch (err: any) {
-        alert(`Erro ao abrir player externo: ${err.message}`);
+        toast.error(err.message, 'Erro ao abrir player externo');
       } finally {
         setIsOpeningExternal(false);
       }

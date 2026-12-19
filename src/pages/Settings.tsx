@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AppSettings, RcloneStatus, Source, RcloneDiagnostics, CloudBackupStatus, WhisperStatus, TelegramAuthStatus } from '../types';
+import { useFeedback } from '../components/common/FeedbackProvider';
 import {
   Settings as SettingsIcon,
   HardDrive,
@@ -33,6 +34,7 @@ interface SettingsPageProps {
 }
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({ onReScanSource }) => {
+  const { toast, confirmDialog } = useFeedback();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [sources, setSources] = useState<Source[]>([]);
   const [rcloneStatus, setRcloneStatus] = useState<RcloneStatus | null>(null);
@@ -107,9 +109,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onReScanSource }) =>
 
   const handleCloudRestore = async () => {
     if (!window.api?.restoreFromCloud) return;
-    if (!confirm('Restaurar o banco de dados diretamente da nuvem? Os dados locais atuais serão substituídos pelo snapshot do Google Drive.')) {
-      return;
-    }
+    const confirmed = await confirmDialog({
+      title: 'Restaurar Banco da Nuvem',
+      message: 'Restaurar o banco de dados diretamente da nuvem? Os dados locais atuais serão substituídos pelo snapshot do Google Drive.',
+      confirmLabel: 'Restaurar da Nuvem',
+      danger: true
+    });
+    if (!confirmed) return;
     setCloudBusy('restore');
     setCloudFeedback(null);
     try {
@@ -195,8 +201,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onReScanSource }) =>
   };
 
   const handleDeleteSource = async (id: string, name: string) => {
-    if (confirm(`Deseja desvincular a origem "${name}"? Os arquivos originais NÃO serão apagados do seu computador ou Google Drive.`)) {
+    const confirmed = await confirmDialog({
+      title: 'Desvincular Origem',
+      message: `Deseja desvincular a origem "${name}"? Os arquivos originais NÃO serão apagados do seu computador ou Google Drive.`,
+      confirmLabel: 'Desvincular',
+      danger: true
+    });
+    if (confirmed) {
       await window.api.deleteSource(id);
+      toast.success(`Origem "${name}" desvinculada.`);
       loadData();
     }
   };
@@ -204,20 +217,26 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onReScanSource }) =>
   const handleBackup = async () => {
     const res = await window.api.backupDatabase();
     if (res.success) {
-      alert('Backup do banco de dados salvo com sucesso!');
+      toast.success('Backup do banco de dados salvo com sucesso!');
     } else if (!res.cancelled) {
-      alert(`Erro ao criar backup: ${res.error}`);
+      toast.error(res.error || 'Erro desconhecido', 'Erro ao criar backup');
     }
   };
 
   const handleRestore = async () => {
-    if (confirm('Atenção: A restauração substituirá todos os dados atuais pelo arquivo selecionado. Deseja prosseguir?')) {
+    const confirmed = await confirmDialog({
+      title: 'Restaurar Backup Local',
+      message: 'A restauração substituirá todos os dados atuais pelo arquivo selecionado. Deseja prosseguir?',
+      confirmLabel: 'Restaurar',
+      danger: true
+    });
+    if (confirmed) {
       const res = await window.api.restoreDatabase();
       if (res.success) {
-        alert('Banco de dados restaurado com sucesso! A página será recarregada.');
-        window.location.reload();
+        toast.success('Banco de dados restaurado! Recarregando...');
+        setTimeout(() => window.location.reload(), 1000);
       } else if (!res.cancelled) {
-        alert(`Erro ao restaurar backup: ${res.error}`);
+        toast.error(res.error || 'Erro desconhecido', 'Erro ao restaurar backup');
       }
     }
   };
@@ -230,19 +249,24 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onReScanSource }) =>
   const handleExportJson = async () => {
     const res = await window.api.exportUserDataJson();
     if (res.success && res.filePath) {
-      alert(`Dados exportados com sucesso para:\n${res.filePath}`);
+      toast.success(`Salvo em:\n${res.filePath}`, 'Dados exportados com sucesso!');
     } else if (!res.cancelled && res.error) {
-      alert(`Erro ao exportar dados: ${res.error}`);
+      toast.error(res.error, 'Erro ao exportar dados');
     }
   };
 
   const handleClearCache = async () => {
-    if (confirm('Deseja limpar os arquivos temporários e cache de reprodução?')) {
+    const confirmed = await confirmDialog({
+      title: 'Limpar Cache Temporário',
+      message: 'Deseja limpar os arquivos temporários e cache de reprodução?',
+      confirmLabel: 'Limpar Cache'
+    });
+    if (confirmed) {
       const res = await window.api.clearCache();
       if (res.success) {
-        alert('Cache temporário limpo com sucesso!');
+        toast.success('Cache temporário limpo com sucesso!');
       } else {
-        alert(`Erro ao limpar cache: ${res.error}`);
+        toast.error(res.error || 'Erro desconhecido', 'Erro ao limpar cache');
       }
     }
   };
@@ -250,22 +274,32 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onReScanSource }) =>
   const handleOpenLogs = async () => {
     const res = await window.api.openLogs();
     if (!res.success) {
-      alert(`Erro ao abrir logs: ${res.error}`);
+      toast.error(res.error || 'Erro desconhecido', 'Erro ao abrir logs');
     }
   };
 
   const handleResetLocalData = async () => {
-    const confirm1 = confirm('ATENÇÃO: Deseja realmente resetar todos os dados locais do aplicativo (cursos indexados, anotações, histórico e metas)?\n\nNENHUM ARQUIVO de curso será apagado do seu computador ou Google Drive.');
+    const confirm1 = await confirmDialog({
+      title: 'Resetar Dados Locais',
+      message: 'ATENÇÃO: Deseja realmente resetar todos os dados locais do aplicativo (cursos indexados, anotações, histórico e metas)?\n\nNENHUM ARQUIVO de curso será apagado do seu computador ou Google Drive.',
+      confirmLabel: 'Continuar',
+      danger: true
+    });
     if (!confirm1) return;
-    const confirm2 = confirm('Confirmação final: Esta ação é irreversível a menos que você tenha um backup prévio. Deseja prosseguir com a exclusão dos dados locais?');
+    const confirm2 = await confirmDialog({
+      title: 'Confirmação Final',
+      message: 'Esta ação é irreversível a menos que você tenha um backup prévio. Deseja prosseguir com a exclusão dos dados locais?',
+      confirmLabel: 'Sim, Resetar Tudo',
+      danger: true
+    });
     if (!confirm2) return;
 
     const res = await window.api.resetLocalData();
     if (res.success) {
-      alert('Dados locais resetados com sucesso! O aplicativo será recarregado.');
-      window.location.reload();
+      toast.success('Dados locais resetados! Recarregando...');
+      setTimeout(() => window.location.reload(), 1000);
     } else {
-      alert(`Erro ao resetar: ${res.error}`);
+      toast.error(res.error || 'Erro desconhecido', 'Erro ao resetar');
     }
   };
 

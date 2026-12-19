@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { CourseMaterial, PdfUnlockStatus } from '../../types';
+import { useFeedback } from '../common/FeedbackProvider';
 import {
   FileText,
   FolderArchive,
@@ -36,6 +37,7 @@ export const CourseMaterialsTab: React.FC<CourseMaterialsTabProps> = ({
   onOpenMaterial,
   onCourseUpdated
 }) => {
+  const { toast } = useFeedback();
   const [materialSearch, setMaterialSearch] = useState('');
   const [materialTypeFilter, setMaterialTypeFilter] = useState<'all' | 'pdf' | 'zip' | 'other'>('all');
   const [materialViewMode, setMaterialViewMode] = useState<'list' | 'grid'>('list');
@@ -111,10 +113,10 @@ export const CourseMaterialsTab: React.FC<CourseMaterialsTabProps> = ({
       if (res.url) {
         setPreviewPdf({ title: mat.title, url: res.url });
       } else {
-        alert(res.error || 'Não foi possível carregar o PDF no leitor interno.');
+        toast.error(res.error || 'Não foi possível carregar o PDF no leitor interno.');
       }
     } catch (err: any) {
-      alert(err?.message || 'Erro ao abrir PDF');
+      toast.error(err?.message || 'Erro ao abrir PDF');
     } finally {
       setPreviewLoading(false);
     }

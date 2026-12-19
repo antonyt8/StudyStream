@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Course, CourseModule, Lesson, CourseMaterial, CustomList, Note } from '../types';
 import { CourseMaterialsTab } from '../components/courses/CourseMaterialsTab';
+import { useFeedback } from '../components/common/FeedbackProvider';
 import {
   ArrowLeft,
   Play,
@@ -48,6 +49,7 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
   onBack,
   onOpenPlayer
 }) => {
+  const { toast, confirmDialog } = useFeedback();
   const [data, setData] = useState<{ course: Course; modules: CourseModule[]; materials?: CourseMaterial[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [openingPath, setOpeningPath] = useState<string | null>(null);
@@ -195,9 +197,9 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
     e.stopPropagation();
     try {
       await window.api.startDownload(lessonId);
-      alert('Download iniciado! Acompanhe na aba Downloads Offline.');
+      toast.success('Download iniciado! Acompanhe na aba Downloads Offline.');
     } catch (err: any) {
-      alert(`Erro ao iniciar download: ${err.message}`);
+      toast.error(err.message, 'Erro ao iniciar download');
     }
   };
 
@@ -211,12 +213,12 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
           );
 
       if (res.queuedCount === 0) {
-        alert('Todas as aulas deste curso já estão disponíveis offline!');
+        toast.info('Todas as aulas deste curso já estão disponíveis offline!');
       } else {
-        alert(`Download de ${res.queuedCount} aula(s) enfileirado (2 por vez)! Acompanhe o progresso na aba Downloads.`);
+        toast.success(`Download de ${res.queuedCount} aula(s) enfileirado (2 por vez)!`, 'Downloads Offline');
       }
     } catch (err: any) {
-      alert(`Erro ao iniciar download do curso: ${err.message}`);
+      toast.error(err.message, 'Erro ao iniciar download do curso');
     }
   };
 
@@ -234,15 +236,15 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
     }
 
     if (moduleRemoteLessons.length === 0) {
-      alert('Todas as aulas deste módulo já estão disponíveis offline!');
+      toast.info('Todas as aulas deste módulo já estão disponíveis offline!');
       return;
     }
 
     try {
       const res = await window.api.startBatchDownload(moduleRemoteLessons);
-      alert(`Download de ${res.queuedCount} aula(s) do módulo "${targetMod.title}" iniciado!`);
+      toast.success(`Download de ${res.queuedCount} aula(s) do módulo "${targetMod.title}" iniciado!`);
     } catch (err: any) {
-      alert(`Erro ao iniciar download do módulo: ${err.message}`);
+      toast.error(err.message, 'Erro ao iniciar download do módulo');
     }
   };
 
@@ -251,7 +253,7 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
     try {
       const notes = await window.api.listNotes({ courseId });
       if (!notes || notes.length === 0) {
-        alert('Este curso ainda não possui anotações para exportar.');
+        toast.info('Este curso ainda não possui anotações para exportar.');
         return;
       }
 
@@ -278,10 +280,10 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
         markdownContent: md
       });
       if (res.success) {
-        alert(`Anotações exportadas com sucesso para:\n${res.filePath}`);
+        toast.success(`Salvo em:\n${res.filePath}`, 'Anotações exportadas!');
       }
     } catch (err: any) {
-      alert(`Erro ao exportar anotações: ${err.message}`);
+      toast.error(err.message, 'Erro ao exportar anotações');
     }
   };
 
@@ -310,9 +312,10 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
         status: editStatus as any
       });
       setIsEditModalOpen(false);
+      toast.success('Informações do curso atualizadas!');
       loadCourse();
     } catch (err: any) {
-      alert(`Erro ao salvar metadados: ${err.message}`);
+      toast.error(err.message, 'Erro ao salvar metadados');
     }
   };
 
@@ -339,7 +342,7 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
         });
       }
     } catch (err: any) {
-      alert(`Erro ao atualizar lista: ${err.message}`);
+      toast.error(err.message, 'Erro ao atualizar lista');
     }
   };
 
@@ -352,7 +355,7 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
       setNewListName('');
       loadCustomLists();
     } catch (err: any) {
-      alert(`Erro ao criar lista: ${err.message}`);
+      toast.error(err.message, 'Erro ao criar lista');
     }
   };
 
@@ -361,7 +364,7 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
       setOpeningPath(filePath);
       await window.api.openPath(filePath);
     } catch (err: any) {
-      alert(`Não foi possível abrir o arquivo: ${err.message}`);
+      toast.error(err.message, 'Não foi possível abrir o arquivo');
     } finally {
       setOpeningPath(null);
     }
@@ -389,7 +392,7 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
             loadCourse();
           }
         } catch (err: any) {
-          alert(`Erro ao abrir documento PDF: ${err.message}`);
+          toast.error(err.message, 'Erro ao abrir documento PDF');
         } finally {
           setOpeningPath(null);
         }
@@ -401,42 +404,55 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
 
   const handleDeleteCourse = async () => {
     if (!data?.course || !window.api) return;
-    const confirmDelete = confirm(
-      `Deseja realmente remover o curso "${data.course.title}" da sua biblioteca?\n\nOs arquivos originais de vídeo e apostilas NÃO serão excluídos do seu computador ou Google Drive.`
-    );
+    const confirmDelete = await confirmDialog({
+      title: 'Excluir Curso da Biblioteca',
+      message: `Deseja realmente remover o curso "${data.course.title}" da sua biblioteca?\n\nOs arquivos originais de vídeo e apostilas NÃO serão excluídos do seu computador ou Google Drive.`,
+      confirmLabel: 'Excluir Curso',
+      danger: true
+    });
     if (!confirmDelete) return;
 
     try {
       await window.api.deleteCourse(data.course.id);
+      toast.success('Curso removido da biblioteca.');
       onBack();
     } catch (err: any) {
-      alert(`Erro ao excluir curso: ${err.message}`);
+      toast.error(err.message, 'Erro ao excluir curso');
     }
   };
 
   const handleResetProgress = async () => {
     if (!data?.course || !window.api) return;
-    const confirmReset = confirm(
-      `Deseja zerar todo o progresso do curso "${data.course.title}"?\n\nTodas as aulas voltarão a ficar como não assistidas.`
-    );
+    const confirmReset = await confirmDialog({
+      title: 'Zerar Progresso',
+      message: `Deseja zerar todo o progresso do curso "${data.course.title}"?\n\nTodas as aulas voltarão a ficar como não assistidas.`,
+      confirmLabel: 'Zerar Progresso',
+      danger: true
+    });
     if (!confirmReset) return;
 
     try {
       await window.api.resetCourseProgress(data.course.id);
+      toast.success('Progresso do curso zerado.');
       loadCourse();
     } catch (err: any) {
-      alert(`Erro ao zerar progresso: ${err.message}`);
+      toast.error(err.message, 'Erro ao zerar progresso');
     }
   };
 
   const handleDeleteNote = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (confirm('Deseja excluir esta anotação?')) {
-      if (window.api) {
-        await window.api.deleteNote(id);
-        const nList = await window.api.listNotes({ courseId });
-        setCourseNotes(nList || []);
-      }
+    const confirmed = await confirmDialog({
+      title: 'Excluir Anotação',
+      message: 'Deseja excluir esta anotação permanentemente?',
+      confirmLabel: 'Excluir',
+      danger: true
+    });
+    if (confirmed && window.api) {
+      await window.api.deleteNote(id);
+      toast.success('Anotação excluída.');
+      const nList = await window.api.listNotes({ courseId });
+      setCourseNotes(nList || []);
     }
   };
 

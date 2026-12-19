@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { CourseCard } from '../components/courses/CourseCard';
+import { useFeedback } from '../components/common/FeedbackProvider';
 import { Course, Source, CustomList } from '../types';
 import {
   Filter,
@@ -26,6 +27,7 @@ export const Library: React.FC<LibraryProps> = ({
   initialCompletedOnly = false,
   initialStatus
 }) => {
+  const { toast, confirmDialog } = useFeedback();
   const [courses, setCourses] = useState<Course[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
   const [customLists, setCustomLists] = useState<CustomList[]>([]);
@@ -91,12 +93,19 @@ export const Library: React.FC<LibraryProps> = ({
   const handleDeleteCourse = async (id: string, title: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (!window.api) return;
-    if (confirm(`Deseja remover o curso "${title}" da sua biblioteca?\n\nOs arquivos originais de vídeo e apostilas NÃO serão apagados do seu computador ou Google Drive.`)) {
+    const confirmed = await confirmDialog({
+      title: 'Remover Curso da Biblioteca',
+      message: `Deseja remover o curso "${title}" da sua biblioteca?\n\nOs arquivos originais de vídeo e apostilas NÃO serão apagados do seu computador ou Google Drive.`,
+      confirmLabel: 'Remover Curso',
+      danger: true
+    });
+    if (confirmed) {
       try {
         await window.api.deleteCourse(id);
+        toast.success(`Curso "${title}" removido da biblioteca.`);
         loadData();
       } catch (err: any) {
-        alert(`Erro ao remover curso: ${err.message}`);
+        toast.error(err.message, 'Erro ao remover curso');
       }
     }
   };

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Note, Course } from '../types';
+import { useFeedback } from '../components/common/FeedbackProvider';
 import { FileText, Search, Clock, Trash2, Pin, Play, Download, ExternalLink, X } from 'lucide-react';
 
 interface NotesPageProps {
@@ -7,6 +8,7 @@ interface NotesPageProps {
 }
 
 export const NotesPage: React.FC<NotesPageProps> = ({ onOpenPlayer }) => {
+  const { toast, confirmDialog } = useFeedback();
   const [notes, setNotes] = useState<Note[]>([]);
   const [courses, setCourses] = useState<Course[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string>('');
@@ -36,8 +38,15 @@ export const NotesPage: React.FC<NotesPageProps> = ({ onOpenPlayer }) => {
   }, [selectedCourseId, search]);
 
   const handleDelete = async (id: string) => {
-    if (confirm('Deseja excluir esta anotação?')) {
+    const confirmed = await confirmDialog({
+      title: 'Excluir Anotação',
+      message: 'Deseja excluir esta anotação permanentemente?',
+      confirmLabel: 'Excluir',
+      danger: true
+    });
+    if (confirmed) {
       await window.api.deleteNote(id);
+      toast.success('Anotação excluída.');
       loadData();
     }
   };
@@ -99,10 +108,10 @@ export const NotesPage: React.FC<NotesPageProps> = ({ onOpenPlayer }) => {
         markdownContent: md
       });
       if (res.success) {
-        alert(`Anotações exportadas com sucesso para:\n${res.filePath}`);
+        toast.success(`Salvo em:\n${res.filePath}`, 'Anotações exportadas!');
       }
     } catch (err: any) {
-      alert(`Erro ao exportar anotações: ${err.message}`);
+      toast.error(err.message, 'Erro ao exportar anotações');
     }
   };
 

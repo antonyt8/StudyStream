@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { Flashcard, Course } from '../types';
+import { useFeedback } from '../components/common/FeedbackProvider';
 import {
   Layers,
   Plus,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 
 export const FlashcardsPage: React.FC = () => {
+  const { toast } = useFeedback();
   const [cards, setCards] = useState<Flashcard[]>([]);
   const [courses, setCourses] = useState<Course[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string>('all');
@@ -96,7 +98,7 @@ export const FlashcardsPage: React.FC = () => {
       setNewBack('');
       setIsCreateOpen(false);
     } catch (err: any) {
-      alert(err?.message || 'Erro ao criar flashcard');
+      toast.error(err?.message || 'Erro ao criar flashcard');
     } finally {
       setCreating(false);
     }
