@@ -30,11 +30,40 @@ export class WhisperService {
     return WhisperService.instance;
   }
 
+  private findExeInDir(dir: string, targetNames: string[], maxDepth: number = 3): string | null {
+    if (maxDepth < 0 || !fs.existsSync(dir)) return null;
+    try {
+      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name);
+        if (entry.isFile() && targetNames.includes(entry.name.toLowerCase())) {
+          return full;
+        }
+        if (entry.isDirectory() && maxDepth > 0) {
+          const nested = this.findExeInDir(full, targetNames, maxDepth - 1);
+          if (nested) return nested;
+        }
+      }
+    } catch {
+      // ignore permission errors
+    }
+    return null;
+  }
+
   private resolveBinary(candidates: string[]): string | null {
     for (const c of candidates) {
       if (!c) continue;
-      if (path.isAbsolute(c) && fs.existsSync(c)) return c;
+      const clean = c.trim().replace(/^["']|["']$/g, '');
+      if (path.isAbsolute(clean) && fs.existsSync(clean)) {
+        try {
+          if (fs.statSync(clean).isFile()) return clean;
+        } catch {
+          // ignore
+        }
+      }
     }
+
+    const isWingetLink = (p: string) => p.toLowerCase().includes(`${path.sep}winget${path.sep}links${path.sep}`);
 
     const pathEnv = process.env.PATH || '';
     const dirs = pathEnv.split(path.delimiter).filter(Boolean);
@@ -44,7 +73,13 @@ export class WhisperService {
       for (const dir of dirs) {
         for (const ext of exts) {
           const full = path.join(dir, `${name}${ext}`);
-          if (fs.existsSync(full)) return full;
+          if (fs.existsSync(full) && !isWingetLink(full)) {
+            try {
+              if (fs.statSync(full).size > 0) return full;
+            } catch {
+              // ignore
+            }
+          }
         }
       }
     }
@@ -54,14 +89,50 @@ export class WhisperService {
       const userProfile = process.env.USERPROFILE || '';
       const extraDirs = [
         path.join(userProfile, 'scoop', 'shims'),
-        'C:\\ProgramData\\chocolatey\\bin',
-        path.join(localAppData, 'Microsoft', 'WinGet', 'Links')
+        'C:\\ProgramData\\chocolatey\\bin'
       ];
       for (const dir of extraDirs) {
         for (const name of candidates) {
           if (path.isAbsolute(name)) continue;
           const full = path.join(dir, name.endsWith('.exe') ? name : `${name}.exe`);
           if (fs.existsSync(full)) return full;
+        }
+      }
+
+      // Scan WinGet Packages directly (avoids 0-byte WinGet\Links reparse points that cause spawn UNKNOWN)
+      const wingetPackages = path.join(localAppData, 'Microsoft', 'WinGet', 'Packages');
+      const exeNames = candidates
+        .filter((n) => !path.isAbsolute(n))
+        .map((n) => (n.toLowerCase().endsWith('.exe') ? n.toLowerCase() : `${n.toLowerCase()}.exe`));
+      if (fs.existsSync(wingetPackages) && exeNames.length > 0) {
+        try {
+          for (const pkg of fs.readdirSync(wingetPackages, { withFileTypes: true })) {
+            if (!pkg.isDirectory()) continue;
+            const pLower = pkg.name.toLowerCase();
+            if (exeNames.some((e) => pLower.includes(e.replace('.exe', '').split('-')[0]))) {
+              const found = this.findExeInDir(path.join(wingetPackages, pkg.name), exeNames, 3);
+              if (found) return found;
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      // Scan Python Scripts folders
+      const pyBase = path.join(localAppData, 'Programs', 'Python');
+      if (fs.existsSync(pyBase)) {
+        try {
+          for (const pyDir of fs.readdirSync(pyBase, { withFileTypes: true })) {
+            if (!pyDir.isDirectory()) continue;
+            const scriptsDir = path.join(pyBase, pyDir.name, 'Scripts');
+            for (const exe of exeNames) {
+              const full = path.join(scriptsDir, exe);
+              if (fs.existsSync(full)) return full;
+            }
+          }
+        } catch {
+          // ignore
         }
       }
     }
@@ -112,12 +183,13 @@ export class WhisperService {
 
   private runProcess(bin: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
     return new Promise((resolve, reject) => {
-      const child = spawn(bin, args, { windowsHide: true, shell: false });
+      const needsShell = process.platform === 'win32' && (bin.toLowerCase().endsWith('.cmd') || bin.toLowerCase().endsWith('.bat'));
+      const child = spawn(bin, args, { windowsHide: true, shell: needsShell });
       let stdout = '';
       let stderr = '';
       child.stdout?.on('data', (d) => (stdout += d.toString()));
       child.stderr?.on('data', (d) => (stderr += d.toString()));
-      child.on('error', reject);
+      child.on('error', (err) => reject(new Error(`Falha ao executar "${bin}": ${err.message}`)));
       child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }));
     });
   }
