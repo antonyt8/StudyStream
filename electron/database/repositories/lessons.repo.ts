@@ -96,6 +96,16 @@ export class LessonsRepository {
     `, [localPath, now, lessonId]);
   }
 
+  public listByModule(moduleId: string): Lesson[] {
+    return this.db.all<Lesson>(`
+      SELECT id, module_id, course_id, title, original_path, local_path, remote_path,
+             duration_seconds, position, media_type, file_size, is_available, created_at, updated_at
+      FROM lessons
+      WHERE module_id = ?
+      ORDER BY position ASC
+    `, [moduleId]);
+  }
+
   public updateAvailability(lessonId: string, available: boolean): void {
     this.db.run(`
       UPDATE lessons SET is_available = ?, updated_at = ? WHERE id = ?

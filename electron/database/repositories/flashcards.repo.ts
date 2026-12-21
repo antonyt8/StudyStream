@@ -140,6 +140,24 @@ export class FlashcardsRepository {
     `, [id]);
   }
 
+  public update(id: string, data: { frontText: string; backText: string }): Flashcard | null {
+    const nowIso = new Date().toISOString();
+    this.db.run(
+      `UPDATE flashcards SET front_text = ?, back_text = ?, updated_at = ? WHERE id = ?`,
+      [data.frontText.trim(), data.backText.trim(), nowIso, id]
+    );
+    return this.db.get<Flashcard>(
+      `
+      SELECT f.*, c.title AS course_title, l.title AS lesson_title
+      FROM flashcards f
+      JOIN courses c ON c.id = f.course_id
+      LEFT JOIN lessons l ON l.id = f.lesson_id
+      WHERE f.id = ?
+      `,
+      [id]
+    );
+  }
+
   public delete(id: string): void {
     this.db.run(`DELETE FROM flashcards WHERE id = ?`, [id]);
   }

@@ -23,11 +23,25 @@ export class RcloneService {
     return RcloneService.instance;
   }
 
+  private isValidRealBinary(p: string): boolean {
+    if (!p || !path.isAbsolute(p) || !fs.existsSync(p)) return false;
+    const lower = p.toLowerCase();
+    if (lower.includes(`${path.sep}winget${path.sep}links${path.sep}`) || lower.includes(`${path.sep}windowsapps${path.sep}`)) {
+      return false;
+    }
+    try {
+      const st = fs.statSync(p);
+      return st.isFile() && st.size > 0;
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Resolves the actual binary path of rclone, checking settings, PATH, WinGet, Scoop, etc.
    */
   public resolveExecutable(configuredPath: string = 'rclone'): string {
-    if (path.isAbsolute(configuredPath) && fs.existsSync(configuredPath)) {
+    if (this.isValidRealBinary(configuredPath)) {
       return configuredPath;
     }
 
@@ -79,7 +93,7 @@ export class RcloneService {
     candidates.push('rclone');
 
     for (const c of candidates) {
-      if (path.isAbsolute(c) && fs.existsSync(c)) {
+      if (this.isValidRealBinary(c)) {
         return c;
       }
     }

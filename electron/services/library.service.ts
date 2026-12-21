@@ -848,9 +848,9 @@ export class LibraryService {
       progress.filesExamined++;
       if (item.isVideo) progress.videosFound++;
 
-      // Detect optional #Modulo or "Módulo X" tag in caption, else group into "Aulas do Canal"
+      // Prioritize Forum Topic title, then optional #Modulo or "Módulo X" tag, else "Aulas do Canal"
       const modMatch = item.caption.match(/(?:#|m[oó]dulo\s*[:\-]?\s*)([^\n#]{2,50})/i);
-      const moduleTitle = modMatch ? modMatch[1].trim() : 'Aulas do Canal';
+      const moduleTitle = item.topicTitle || (modMatch ? modMatch[1].trim() : 'Aulas do Canal');
 
       if (!moduleMap.has(moduleTitle)) {
         moduleMap.set(moduleTitle, { title: moduleTitle, lessons: [] });

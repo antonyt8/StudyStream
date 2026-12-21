@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import https from 'node:https';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { app } from 'electron';
 import { SettingsRepository } from '../database/repositories/settings.repo';
 import { LessonsRepository } from '../database/repositories/lessons.repo';
@@ -10,6 +10,8 @@ import { CoursesRepository } from '../database/repositories/courses.repo';
 import { SourcesRepository } from '../database/repositories/sources.repo';
 import { TranscriptsRepository } from '../database/repositories/transcripts.repo';
 import { RcloneService } from './rclone.service';
+import { TelegramService } from './telegram.service';
+import { AppLogger } from './app-logger';
 import { WhisperStatus, TranscriptSegment, LessonTranscript } from '../types';
 
 export class WhisperService {
@@ -20,6 +22,22 @@ export class WhisperService {
   private sourcesRepo = new SourcesRepository();
   private transcriptsRepo = new TranscriptsRepository();
   private rclone = RcloneService.getInstance();
+  private telegram = TelegramService.getInstance();
+  private logger = AppLogger.getInstance();
+
+  private isValidRealBinary(p: string): boolean {
+    if (!p || !path.isAbsolute(p) || !fs.existsSync(p)) return false;
+    const lower = p.toLowerCase();
+    if (lower.includes(`${path.sep}winget${path.sep}links${path.sep}`) || lower.includes(`${path.sep}windowsapps${path.sep}`)) {
+      return false;
+    }
+    try {
+      const st = fs.statSync(p);
+      return st.isFile() && st.size > 0;
+    } catch {
+      return false;
+    }
+  }
 
   private constructor() {}
 
@@ -54,16 +72,10 @@ export class WhisperService {
     for (const c of candidates) {
       if (!c) continue;
       const clean = c.trim().replace(/^["']|["']$/g, '');
-      if (path.isAbsolute(clean) && fs.existsSync(clean)) {
-        try {
-          if (fs.statSync(clean).isFile()) return clean;
-        } catch {
-          // ignore
-        }
+      if (this.isValidRealBinary(clean)) {
+        return clean;
       }
     }
-
-    const isWingetLink = (p: string) => p.toLowerCase().includes(`${path.sep}winget${path.sep}links${path.sep}`);
 
     const pathEnv = process.env.PATH || '';
     const dirs = pathEnv.split(path.delimiter).filter(Boolean);
@@ -73,12 +85,8 @@ export class WhisperService {
       for (const dir of dirs) {
         for (const ext of exts) {
           const full = path.join(dir, `${name}${ext}`);
-          if (fs.existsSync(full) && !isWingetLink(full)) {
-            try {
-              if (fs.statSync(full).size > 0) return full;
-            } catch {
-              // ignore
-            }
+          if (this.isValidRealBinary(full)) {
+            return full;
           }
         }
       }
@@ -156,7 +164,20 @@ export class WhisperService {
       'ffmpeg'
     ];
 
-    const whisperBin = this.resolveBinary(whisperCandidates);
+    let whisperBin = this.resolveBinary(whisperCandidates);
+    if (!whisperBin) {
+      const pyBin = this.resolveBinary(['python', 'python3']);
+      if (pyBin) {
+        try {
+          const chk = spawnSync(pyBin, ['-c', 'import whisper'], { windowsHide: true, timeout: 5000 });
+          if (chk.status === 0) {
+            whisperBin = `${pyBin}::module`;
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
     const ffmpegBin = this.resolveBinary(ffmpegCandidates);
 
     const whisperInstalled = Boolean(whisperBin);
@@ -265,6 +286,13 @@ export class WhisperService {
         const tempVideo = path.join(tmpDir, path.basename(lesson.remote_path) || 'lesson.mp4');
         await this.rclone.copyFileTo(rclonePath, lesson.remote_path, tempVideo);
         inputMediaPath = tempVideo;
+      } else if (!inputMediaPath && (source.source_type === 'telegram' || lesson.remote_path?.startsWith('tg://')) && lesson.remote_path) {
+        const match = lesson.remote_path.match(/^tg:\/\/([^/]+)\/(\d+)$/);
+        if (match) {
+          const tempVideo = path.join(tmpDir, 'lesson_tg.mp4');
+          await this.telegram.downloadMessage(match[1], Number(match[2]), tempVideo, () => {});
+          inputMediaPath = tempVideo;
+        }
       }
 
       if (!inputMediaPath || !fs.existsSync(inputMediaPath)) {
@@ -301,6 +329,19 @@ export class WhisperService {
         if (wRes.code !== 0) {
           throw new Error(`Whisper.cpp falhou: ${wRes.stderr.slice(-300)}`);
         }
+      } else if (status.whisperPath.endsWith('::module')) {
+        const pyExe = status.whisperPath.slice(0, -'::module'.length);
+        const wRes = await this.runProcess(pyExe, [
+          '-m', 'whisper',
+          wavPath,
+          '--language', 'Portuguese',
+          '--model', 'base',
+          '--output_format', 'vtt',
+          '--output_dir', tmpDir
+        ]);
+        if (wRes.code !== 0) {
+          throw new Error(`Python Whisper falhou: ${wRes.stderr.slice(-300)}`);
+        }
       } else {
         const wRes = await this.runProcess(status.whisperPath, [
           wavPath,
@@ -331,6 +372,9 @@ export class WhisperService {
         segmentsJson: JSON.stringify(segments),
         modelName: isWhisperCpp ? path.basename(settings.whisperModelPath || 'whisper.cpp') : 'whisper-base'
       });
+    } catch (err: any) {
+      this.logger.error(`[Whisper] Falha ao transcrever aula ${lessonId}`, err);
+      throw err;
     } finally {
       try {
         fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -407,5 +451,48 @@ export class WhisperService {
     } catch (err: any) {
       return { success: false, message: err?.message || 'WinGet não encontrado no sistema.' };
     }
+  }
+
+  public async installWhisperViaPip(): Promise<{ success: boolean; message: string }> {
+    const pyCmd = this.resolveBinary(['python', 'python3']) || 'python';
+    try {
+      const res = await this.runProcess(pyCmd, ['-m', 'pip', 'install', '-U', 'openai-whisper']);
+      if (res.code === 0) {
+        return { success: true, message: 'openai-whisper instalado via pip! Clique em Verificar novamente.' };
+      }
+      return { success: false, message: res.stderr.slice(-300) || `pip retornou código ${res.code}` };
+    } catch (err: any) {
+      this.logger.error('[Whisper] Falha ao instalar openai-whisper via pip', err);
+      return { success: false, message: err?.message || 'Python/pip não encontrado no sistema.' };
+    }
+  }
+
+  public async transcribeModule(
+    moduleId: string,
+    onProgress?: (p: { current: number; total: number; title: string }) => void
+  ): Promise<{ total: number; transcribed: number; skipped: number; failed: number }> {
+    const lessons = this.lessonsRepo.listByModule(moduleId);
+    let transcribed = 0;
+    let skipped = 0;
+    let failed = 0;
+
+    for (let i = 0; i < lessons.length; i++) {
+      const lesson = lessons[i];
+      if (onProgress) onProgress({ current: i + 1, total: lessons.length, title: lesson.title });
+      const existing = this.transcriptsRepo.getByLesson(lesson.id);
+      if (existing) {
+        skipped++;
+        continue;
+      }
+      try {
+        await this.transcribeLesson(lesson.id);
+        transcribed++;
+      } catch (err: any) {
+        failed++;
+        this.logger.error(`[Whisper] Erro em lote na aula ${lesson.id}`, err);
+      }
+    }
+
+    return { total: lessons.length, transcribed, skipped, failed };
   }
 }

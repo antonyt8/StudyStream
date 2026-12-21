@@ -11,7 +11,11 @@ import {
   BookOpen,
   X,
   Clock,
-  Maximize2
+  Maximize2,
+  Search,
+  Edit3,
+  Download,
+  Upload
 } from 'lucide-react';
 
 export const FlashcardsPage: React.FC = () => {
@@ -23,6 +27,7 @@ export const FlashcardsPage: React.FC = () => {
   const [isFlipped, setIsFlipped] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [zoomImage, setZoomImage] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState<string>('');
 
   // Create modal
   const [isCreateOpen, setIsCreateOpen] = useState<boolean>(false);
@@ -30,6 +35,12 @@ export const FlashcardsPage: React.FC = () => {
   const [newFront, setNewFront] = useState<string>('');
   const [newBack, setNewBack] = useState<string>('');
   const [creating, setCreating] = useState<boolean>(false);
+
+  // Edit modal
+  const [editingCard, setEditingCard] = useState<Flashcard | null>(null);
+  const [editFront, setEditFront] = useState<string>('');
+  const [editBack, setEditBack] = useState<string>('');
+  const [savingEdit, setSavingEdit] = useState<boolean>(false);
 
   const loadData = async () => {
     setLoading(true);
@@ -57,9 +68,103 @@ export const FlashcardsPage: React.FC = () => {
   }, []);
 
   const filteredCards = useMemo(() => {
-    if (selectedCourseId === 'all') return cards;
-    return cards.filter((c) => c.course_id === selectedCourseId);
-  }, [cards, selectedCourseId]);
+    const q = searchQuery.trim().toLowerCase();
+    return cards.filter((c) => {
+      if (selectedCourseId !== 'all' && c.course_id !== selectedCourseId) return false;
+      if (q) {
+        return (
+          c.front_text.toLowerCase().includes(q) ||
+          c.back_text.toLowerCase().includes(q) ||
+          (c.course_title || '').toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [cards, selectedCourseId, searchQuery]);
+
+  const handleOpenEdit = (card: Flashcard) => {
+    setEditingCard(card);
+    setEditFront(card.front_text);
+    setEditBack(card.back_text);
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCard || !editFront.trim() || !editBack.trim() || !window.api?.updateFlashcard) return;
+    setSavingEdit(true);
+    try {
+      const updated = await window.api.updateFlashcard({
+        id: editingCard.id,
+        frontText: editFront,
+        backText: editBack
+      });
+      if (updated) {
+        setCards((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      }
+      setEditingCard(null);
+      toast.success('Flashcard atualizado!');
+    } catch (err: any) {
+      toast.error(err?.message || 'Erro ao atualizar flashcard');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleExportAnki = () => {
+    if (filteredCards.length === 0) {
+      toast.info('Nenhum flashcard para exportar neste filtro.');
+      return;
+    }
+    const cleanField = (s: string) => s.replace(/\t/g, ' ').replace(/\r?\n/g, '<br>');
+    const lines = filteredCards.map((c) => {
+      const tag = (c.course_title || 'StudyStream').replace(/\s+/g, '_');
+      return `${cleanField(c.front_text)}\t${cleanField(c.back_text)}\t${tag}`;
+    });
+    const blob = new Blob([lines.join('\n')], { type: 'text/tab-separated-values;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `studystream-flashcards-anki-${new Date().toISOString().slice(0, 10)}.tsv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success(`${filteredCards.length} flashcard(s) exportado(s) para Anki (.tsv)!`);
+  };
+
+  const handleImportAnki = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !window.api?.createFlashcard) return;
+
+    const targetCourseId = selectedCourseId !== 'all' ? selectedCourseId : courses[0]?.id;
+    if (!targetCourseId) {
+      toast.error('Adicione ao menos um curso antes de importar flashcards.');
+      return;
+    }
+
+    try {
+      const text = await file.text();
+      const rows = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+      let imported = 0;
+      for (const row of rows) {
+        const sep = row.includes('\t') ? '\t' : ';';
+        const parts = row.split(sep);
+        if (parts.length < 2) continue;
+        const front = parts[0].replace(/<br\s*\/?>/gi, '\n').trim();
+        const back = parts[1].replace(/<br\s*\/?>/gi, '\n').trim();
+        if (!front || !back) continue;
+        const created = await window.api.createFlashcard({
+          courseId: targetCourseId,
+          frontText: front,
+          backText: back
+        });
+        setCards((prev) => [created, ...prev]);
+        imported++;
+      }
+      toast.success(`${imported} flashcard(s) importado(s) com sucesso!`);
+    } catch (err: any) {
+      toast.error(err?.message || 'Erro ao importar arquivo Anki.');
+    }
+  };
 
   const dueCards = useMemo(() => {
     const now = Date.now();
@@ -147,6 +252,17 @@ export const FlashcardsPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-3 flex-wrap">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Buscar card..."
+              className="bg-background-subtle border border-border rounded-xl pl-8 pr-3 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-primary-500 w-44"
+            />
+          </div>
+
           <select
             value={selectedCourseId}
             onChange={(e) => {
@@ -181,6 +297,24 @@ export const FlashcardsPage: React.FC = () => {
               Baralho ({filteredCards.length})
             </button>
           </div>
+
+          <label
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-background-subtle hover:bg-background-elevated border border-border text-slate-200 text-xs font-semibold transition-all cursor-pointer"
+            title="Importar flashcards de um arquivo .tsv ou .csv do Anki"
+          >
+            <Upload className="w-3.5 h-3.5 text-primary-400" />
+            <span>Importar Anki</span>
+            <input type="file" accept=".tsv,.csv,.txt" onChange={handleImportAnki} className="hidden" />
+          </label>
+
+          <button
+            onClick={handleExportAnki}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-background-subtle hover:bg-background-elevated border border-border text-slate-200 text-xs font-semibold transition-all"
+            title="Exportar baralho filtrado em formato .tsv compatível com Anki / AnkiDroid"
+          >
+            <Download className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Exportar Anki</span>
+          </button>
 
           <button
             onClick={() => setIsCreateOpen(true)}
@@ -324,13 +458,22 @@ export const FlashcardsPage: React.FC = () => {
                     <span className="text-[10px] font-semibold uppercase text-primary-400 truncate">
                       {card.course_title}
                     </span>
-                    <button
-                      onClick={() => handleDelete(card.id)}
-                      className="p-1 text-slate-500 hover:text-rose-400 transition-colors"
-                      title="Excluir card"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => handleOpenEdit(card)}
+                        className="p-1 text-slate-500 hover:text-primary-400 transition-colors"
+                        title="Editar card"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() => handleDelete(card.id)}
+                        className="p-1 text-slate-500 hover:text-rose-400 transition-colors"
+                        title="Excluir card"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                   <p className="text-sm font-semibold text-white line-clamp-2">{card.front_text}</p>
                   <p className="text-xs text-slate-400 line-clamp-2">{card.back_text}</p>
@@ -419,6 +562,58 @@ export const FlashcardsPage: React.FC = () => {
                   className="px-5 py-2 rounded-xl bg-primary-600 hover:bg-primary-500 text-white text-xs font-semibold shadow-glow disabled:opacity-50"
                 >
                   {creating ? 'Salvando...' : 'Salvar Flashcard'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Flashcard Modal */}
+      {editingCard && (
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="glass-card rounded-2xl border border-border w-full max-w-lg p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold text-white">Editar Flashcard</h3>
+              <button onClick={() => setEditingCard(null)} className="text-slate-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveEdit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Frente (Pergunta)</label>
+                <textarea
+                  value={editFront}
+                  onChange={(e) => setEditFront(e.target.value)}
+                  rows={3}
+                  required
+                  className="w-full bg-background border border-border rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-primary-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Verso (Resposta)</label>
+                <textarea
+                  value={editBack}
+                  onChange={(e) => setEditBack(e.target.value)}
+                  rows={3}
+                  required
+                  className="w-full bg-background border border-border rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-primary-500"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingCard(null)}
+                  className="px-4 py-2 rounded-xl bg-background-subtle text-slate-300 text-xs font-semibold hover:text-white"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="px-5 py-2 rounded-xl bg-primary-600 hover:bg-primary-500 text-white text-xs font-semibold shadow-glow disabled:opacity-50"
+                >
+                  {savingEdit ? 'Salvando...' : 'Salvar Alterações'}
                 </button>
               </div>
             </form>

@@ -6,8 +6,10 @@ import { LessonsRepository } from '../database/repositories/lessons.repo';
 import { CoursesRepository } from '../database/repositories/courses.repo';
 import { ModulesRepository } from '../database/repositories/modules.repo';
 import { SettingsRepository } from '../database/repositories/settings.repo';
+import { DatabaseService } from '../database/connection';
 import { RcloneService } from '../services/rclone.service';
 import { TelegramService } from '../services/telegram.service';
+import { AppLogger } from '../services/app-logger';
 
 const MAX_CONCURRENT_DOWNLOADS = 2;
 
@@ -201,6 +203,69 @@ export function registerDownloadsIpc(mainWindow: BrowserWindow): void {
       }
     }
     return { success: true };
+  });
+
+  ipcMain.handle('downloads:start-materials', async (_, courseId: string) => {
+    const full = coursesRepo.getFullCourse(courseId);
+    if (!full) throw new Error('Curso não encontrado');
+
+    const settings = settingsRepo.getAll();
+    const defaultDir = settings.defaultDownloadPath || path.join(process.env.USERPROFILE || process.cwd(), 'Downloads', 'StudyStream');
+    const safeCourse = full.course.title.replace(/[<>:"/\\|?*]/g, '_').slice(0, 100);
+    const materialsDir = path.join(defaultDir, safeCourse, 'Materiais');
+    fs.mkdirSync(materialsDir, { recursive: true });
+
+    const db = DatabaseService.getInstance();
+    const logger = AppLogger.getInstance();
+    let downloadedCount = 0;
+    let skippedCount = 0;
+    let failedCount = 0;
+
+    const materials = full.materials || [];
+    for (let i = 0; i < materials.length; i++) {
+      const mat = materials[i];
+      if (!mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('downloads:materials-progress', {
+          courseId,
+          current: i + 1,
+          total: materials.length,
+          title: mat.title
+        });
+      }
+      const filePath = mat.file_path || '';
+      if (!filePath || fs.existsSync(filePath)) {
+        skippedCount++;
+        continue;
+      }
+
+      const safeTitle = mat.title.replace(/[<>:"/\\|?*]/g, '_').slice(0, 120);
+      const ext = path.extname(filePath) || (mat.file_type === 'pdf' ? '.pdf' : '');
+      const finalName = safeTitle.toLowerCase().endsWith(ext.toLowerCase()) ? safeTitle : `${safeTitle}${ext}`;
+      const localDest = path.join(materialsDir, finalName);
+
+      try {
+        if (filePath.startsWith('tg://')) {
+          const match = filePath.match(/^tg:\/\/([^/]+)\/(\d+)$/);
+          if (!match) throw new Error('Caminho Telegram inválido');
+          await telegramService.downloadMessage(match[1], Number(match[2]), localDest, () => {});
+        } else {
+          await rcloneService.copyFileTo(settings.rclonePath || 'rclone', filePath, localDest);
+        }
+        db.run('UPDATE materials SET file_path = ? WHERE id = ?', [localDest, mat.id]);
+        downloadedCount++;
+      } catch (err: any) {
+        failedCount++;
+        logger.error(`[Downloads] Falha ao baixar material "${mat.title}"`, err);
+      }
+    }
+
+    return {
+      total: (full.materials || []).length,
+      downloadedCount,
+      skippedCount,
+      failedCount,
+      outputDir: materialsDir
+    };
   });
 
   ipcMain.handle('downloads:delete', async (_, id: string) => {

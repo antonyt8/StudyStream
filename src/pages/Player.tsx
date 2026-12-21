@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { Course, CourseModule, CourseMaterial, Lesson, Note, Bookmark, LessonTranscript, TranscriptSegment } from '../types';
 import { AudioSettingsPopover } from '../components/player/AudioSettingsPopover';
 import { SplitPdfPane } from '../components/player/SplitPdfPane';
+import { PomodoroWidget } from '../components/player/PomodoroWidget';
 import { useFeedback } from '../components/common/FeedbackProvider';
 import {
   ArrowLeft,
@@ -135,6 +136,14 @@ export const Player: React.FC<PlayerProps> = ({
   const [transcriptSearch, setTranscriptSearch] = useState<string>('');
   const [transcribing, setTranscribing] = useState<boolean>(false);
   const [transcriptError, setTranscriptError] = useState<string | null>(null);
+  const [aiBusy, setAiBusy] = useState<'summary' | 'cards' | 'quiz' | null>(null);
+  const [aiSummary, setAiSummary] = useState<string | null>(null);
+  const [aiQuiz, setAiQuiz] = useState<Array<{ question: string; options: string[]; correctIndex: number }>>([]);
+  const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
+  const [skipIntroSeconds, setSkipIntroSeconds] = useState<number>(() => {
+    const saved = parseInt(localStorage.getItem(`studystream_skip_intro_${courseId}`) || '0', 10);
+    return Number.isFinite(saved) && saved >= 0 ? saved : 0;
+  });
 
   // Study session tracking
   const sessionStartRef = useRef<number>(Date.now());
@@ -270,13 +279,27 @@ export const Player: React.FC<PlayerProps> = ({
   // Record session elapsed time
   const recordStudySession = () => {
     if (activeWatchSecondsRef.current > 3 && window.api) {
+      const elapsed = Math.round(activeWatchSecondsRef.current);
       window.api.recordSession({
         courseId,
         lessonId,
         startedAt: new Date(sessionStartRef.current).toISOString(),
         endedAt: new Date().toISOString(),
-        elapsedSeconds: Math.round(activeWatchSecondsRef.current)
+        elapsedSeconds: elapsed
       }).catch(() => {});
+
+      const minutes = Math.floor(elapsed / 60);
+      if (minutes >= 1 && window.api.listStudyCycle && window.api.logStudyCycleMinutes) {
+        window.api.listStudyCycle()
+          .then((items: any[]) => {
+            const match = items.find((i) => i.course_id === courseId);
+            if (match) {
+              window.api.logStudyCycleMinutes(match.id, minutes).catch(() => {});
+            }
+          })
+          .catch(() => {});
+      }
+
       activeWatchSecondsRef.current = 0;
     }
   };
@@ -861,8 +884,33 @@ export const Player: React.FC<PlayerProps> = ({
           </div>
         </div>
 
-        {/* Top Action Buttons: Split Screen PDF + External Player */}
+        {/* Top Action Buttons: Skip Intro + Pomodoro + Split Screen PDF + External Player */}
         <div className="flex items-center gap-2">
+          <select
+            value={skipIntroSeconds}
+            onChange={(e) => {
+              const val = Number(e.target.value);
+              setSkipIntroSeconds(val);
+              localStorage.setItem(`studystream_skip_intro_${courseId}`, String(val));
+            }}
+            className="hidden md:block bg-white/10 hover:bg-white/20 text-slate-200 border border-white/10 rounded-lg px-2 py-1.5 text-[11px] font-semibold focus:outline-none cursor-pointer"
+            title="Pular vinheta/abertura automaticamente ao iniciar aulas novas deste curso"
+          >
+            <option value={0} className="bg-slate-900">Intro: 0s</option>
+            <option value={15} className="bg-slate-900">Pular 15s</option>
+            <option value={30} className="bg-slate-900">Pular 30s</option>
+            <option value={45} className="bg-slate-900">Pular 45s</option>
+            <option value={60} className="bg-slate-900">Pular 60s</option>
+          </select>
+
+          <PomodoroWidget
+            onFocusComplete={() => {
+              if (videoRef.current && !videoRef.current.paused) {
+                videoRef.current.pause();
+              }
+            }}
+          />
+
           {/* Split Screen PDF Viewer Toggle */}
           <button
             onClick={() => {
@@ -978,6 +1026,9 @@ export const Player: React.FC<PlayerProps> = ({
                   const seekTo = initialTime !== undefined && initialTime >= 0 ? initialTime : currentTime;
                   if (seekTo > 0) {
                     videoRef.current.currentTime = seekTo;
+                  } else if (skipIntroSeconds > 0 && videoRef.current.duration > skipIntroSeconds + 10) {
+                    videoRef.current.currentTime = skipIntroSeconds;
+                    setCurrentTime(skipIntroSeconds);
                   }
                   videoRef.current.play().catch(() => {});
                   updateBufferProgress();
@@ -1283,6 +1334,25 @@ export const Player: React.FC<PlayerProps> = ({
             pdfError={pdfError}
             widthPct={splitWidthPct}
             onWidthPctChange={setSplitWidthPct}
+            onAnnotatePage={async (pdfTitle, page) => {
+              if (!window.api) return;
+              const ts = Math.floor(videoRef.current?.currentTime || currentTime || 0);
+              try {
+                const created = await window.api.createNote({
+                  courseId,
+                  lessonId,
+                  timestampSeconds: ts,
+                  title: `${pdfTitle} (Pág. ${page})`,
+                  content: `[PDF: ${pdfTitle} — Pág. ${page}] `
+                });
+                setNotes((prev) => [created, ...prev]);
+                setActiveTab('notes');
+                setIsSidebarOpen(true);
+                toast.success(`Nota vinculada à página ${page} (${formatTime(ts)})!`);
+              } catch (err: any) {
+                toast.error(err?.message || 'Erro ao criar nota do PDF');
+              }
+            }}
             onClose={() => setIsSplitView(false)}
           />
         )}
@@ -1696,6 +1766,156 @@ export const Player: React.FC<PlayerProps> = ({
                       className="w-full rounded-lg border border-border bg-background py-1.5 pl-8 pr-3 text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-primary-500"
                     />
                   </div>
+
+                  {/* Ollama Local AI Actions */}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={aiBusy !== null}
+                      onClick={async () => {
+                        if (!window.api?.summarizeTranscriptOllama || !transcript) return;
+                        setAiBusy('summary');
+                        try {
+                          const summary = await window.api.summarizeTranscriptOllama({
+                            transcriptText: transcript.plain_text,
+                            lessonTitle: currentLesson?.title || 'Aula'
+                          });
+                          setAiSummary(summary);
+                        } catch (err: any) {
+                          toast.error(err?.message || 'Erro ao resumir com Ollama');
+                        } finally {
+                          setAiBusy(null);
+                        }
+                      }}
+                      className="flex-1 py-1.5 px-2.5 rounded-lg bg-primary-600/15 hover:bg-primary-600/25 border border-primary-500/30 text-[11px] font-semibold text-primary-300 flex items-center justify-center gap-1.5 disabled:opacity-50"
+                      title="Gerar resumo inteligente usando IA local (Ollama)"
+                    >
+                      {aiBusy === 'summary' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
+                      <span>Resumir (Ollama)</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={aiBusy !== null}
+                      onClick={async () => {
+                        if (!window.api?.generateFlashcardsOllama || !transcript || !window.api?.createFlashcard) return;
+                        setAiBusy('cards');
+                        try {
+                          const generated = await window.api.generateFlashcardsOllama({
+                            transcriptText: transcript.plain_text,
+                            lessonTitle: currentLesson?.title || 'Aula'
+                          });
+                          for (const card of generated) {
+                            await window.api.createFlashcard({
+                              courseId,
+                              lessonId,
+                              frontText: card.front,
+                              backText: card.back
+                            });
+                          }
+                          toast.success(`${generated.length} flashcard(s) criado(s) via Ollama!`);
+                        } catch (err: any) {
+                          toast.error(err?.message || 'Erro ao gerar flashcards com Ollama');
+                        } finally {
+                          setAiBusy(null);
+                        }
+                      }}
+                      className="flex-1 py-1.5 px-2.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11px] font-semibold text-emerald-300 flex items-center justify-center gap-1.5 disabled:opacity-50"
+                      title="Gerar 5 flashcards SRS a partir da transcrição usando Ollama"
+                    >
+                      {aiBusy === 'cards' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Layers className="w-3 h-3" />}
+                      <span>+ Cards (IA)</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={aiBusy !== null}
+                      onClick={async () => {
+                        if (!window.api?.generateQuizOllama || !transcript) return;
+                        setAiBusy('quiz');
+                        try {
+                          const qs = await window.api.generateQuizOllama({
+                            transcriptText: transcript.plain_text,
+                            lessonTitle: currentLesson?.title || 'Aula'
+                          });
+                          setAiQuiz(qs);
+                          setQuizAnswers({});
+                        } catch (err: any) {
+                          toast.error(err?.message || 'Erro ao gerar simulado com Ollama');
+                        } finally {
+                          setAiBusy(null);
+                        }
+                      }}
+                      className="py-1.5 px-2.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-[11px] font-semibold text-amber-300 flex items-center justify-center gap-1 disabled:opacity-50"
+                      title="Gerar 5 questões de múltipla escolha com Ollama"
+                    >
+                      {aiBusy === 'quiz' ? <Loader2 className="w-3 h-3 animate-spin" /> : <span>Quiz</span>}
+                    </button>
+                  </div>
+
+                  {aiSummary && (
+                    <div className="p-2.5 rounded-lg bg-primary-950/40 border border-primary-500/30 text-[11px] text-slate-200 whitespace-pre-wrap max-h-44 overflow-y-auto space-y-1.5">
+                      <div className="flex items-center justify-between font-bold text-primary-300">
+                        <span>Resumo IA (Ollama)</span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!window.api?.createNote) return;
+                              const created = await window.api.createNote({
+                                courseId,
+                                lessonId,
+                                timestampSeconds: Math.floor(videoRef.current?.currentTime || 0),
+                                title: 'Resumo IA (Ollama)',
+                                content: aiSummary
+                              });
+                              setNotes((prev) => [created, ...prev]);
+                              toast.success('Resumo salvo nas Anotações da aula!');
+                            }}
+                            className="px-2 py-0.5 rounded bg-primary-600/30 hover:bg-primary-600 text-[10px] text-white"
+                          >
+                            Salvar Nota
+                          </button>
+                          <button type="button" onClick={() => setAiSummary(null)} className="text-slate-400 hover:text-white">×</button>
+                        </div>
+                      </div>
+                      <p>{aiSummary}</p>
+                    </div>
+                  )}
+
+                  {aiQuiz.length > 0 && (
+                    <div className="p-2.5 rounded-lg bg-amber-950/30 border border-amber-500/30 text-[11px] text-slate-200 max-h-56 overflow-y-auto space-y-2.5">
+                      <div className="flex items-center justify-between font-bold text-amber-300">
+                        <span>Simulado IA ({aiQuiz.length} questões)</span>
+                        <button type="button" onClick={() => setAiQuiz([])} className="text-slate-400 hover:text-white">×</button>
+                      </div>
+                      {aiQuiz.map((q, qi) => (
+                        <div key={qi} className="space-y-1 border-t border-white/10 pt-2 first:border-t-0 first:pt-0">
+                          <div className="font-semibold text-white">{qi + 1}. {q.question}</div>
+                          <div className="space-y-1">
+                            {q.options.map((opt, oi) => {
+                              const picked = quizAnswers[qi];
+                              const isPicked = picked === oi;
+                              const isCorrect = q.correctIndex === oi;
+                              let cls = 'bg-background/80 border-border text-slate-300 hover:border-slate-500';
+                              if (picked !== undefined) {
+                                if (isCorrect) cls = 'bg-emerald-500/20 border-emerald-500/50 text-emerald-200';
+                                else if (isPicked) cls = 'bg-rose-500/20 border-rose-500/50 text-rose-200';
+                              }
+                              return (
+                                <button
+                                  key={oi}
+                                  type="button"
+                                  onClick={() => setQuizAnswers((prev) => ({ ...prev, [qi]: oi }))}
+                                  className={`w-full text-left px-2 py-1 rounded border text-[10px] transition-colors ${cls}`}
+                                >
+                                  {opt}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
                     {transcriptSegments
                       .filter((s) => !transcriptSearch.trim() || s.text.toLowerCase().includes(transcriptSearch.toLowerCase()))

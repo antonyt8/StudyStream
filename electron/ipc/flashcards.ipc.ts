@@ -32,6 +32,13 @@ export function registerFlashcardsIpc(): void {
     return repo.review(data.id, data.rating);
   });
 
+  ipcMain.handle('flashcards:update', async (_, data: { id: string; frontText: string; backText: string }) => {
+    if (!data?.id || !data?.frontText?.trim() || !data?.backText?.trim()) {
+      throw new Error('ID, frente e verso do flashcard são obrigatórios');
+    }
+    return repo.update(data.id, { frontText: data.frontText, backText: data.backText });
+  });
+
   ipcMain.handle('flashcards:delete', async (_, id: string) => {
     repo.delete(id);
     return { success: true };

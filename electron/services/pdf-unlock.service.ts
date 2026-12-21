@@ -9,6 +9,7 @@ import { SourcesRepository } from '../database/repositories/sources.repo';
 import { SettingsRepository } from '../database/repositories/settings.repo';
 import { RcloneService } from './rclone.service';
 import { TelegramService } from './telegram.service';
+import { AppLogger } from './app-logger';
 import { PdfUnlockStatus } from '../types';
 
 export class PdfUnlockService {
@@ -19,6 +20,7 @@ export class PdfUnlockService {
   private settingsRepo = new SettingsRepository();
   private rclone = RcloneService.getInstance();
   private telegram = TelegramService.getInstance();
+  private logger = AppLogger.getInstance();
 
   private constructor() {}
 
@@ -234,6 +236,7 @@ export class PdfUnlockService {
       } catch (err: any) {
         failedCount++;
         errors.push(`${mat.title}: ${err?.message || 'Erro'}`);
+        this.logger.error(`[PdfUnlock] Falha ao remover senha de "${mat.title}"`, err);
       } finally {
         if (tempDl && fs.existsSync(tempDl)) {
           try { fs.unlinkSync(tempDl); } catch {}

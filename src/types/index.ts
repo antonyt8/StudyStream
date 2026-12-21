@@ -428,6 +428,13 @@ export interface GlobalSearchResult {
     lesson_title: string;
     snippet: string;
   }>;
+  flashcards?: Array<{
+    id: string;
+    course_id: string;
+    course_title: string;
+    front_text: string;
+    back_text: string;
+  }>;
 }
 
 export interface ExplorerFolderItem {

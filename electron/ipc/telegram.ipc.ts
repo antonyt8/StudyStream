@@ -71,8 +71,12 @@ export function registerTelegramIpc(mainWindow: BrowserWindow): void {
       throw new Error('Nenhuma aula local/baixada disponível neste curso para enviar ao Telegram.');
     }
 
+    tg.resetUploadCancel();
     let uploadedCount = 0;
     for (let i = 0; i < filesToSend.length; i++) {
+      if (tg.isUploadCancelled()) {
+        return { success: true, uploadedCount, cancelled: true };
+      }
       const item = filesToSend[i];
       await tg.uploadFileToChannel(data.chatId, item.path, item.caption, (percent) => {
         if (!mainWindow.isDestroyed()) {
@@ -89,5 +93,10 @@ export function registerTelegramIpc(mainWindow: BrowserWindow): void {
     }
 
     return { success: true, uploadedCount };
+  });
+
+  ipcMain.handle('telegram:cancel-upload', async () => {
+    tg.cancelUpload();
+    return { success: true };
   });
 }

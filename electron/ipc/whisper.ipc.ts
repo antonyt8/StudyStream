@@ -1,10 +1,12 @@
-import { ipcMain } from 'electron';
+import { ipcMain, BrowserWindow } from 'electron';
 import { WhisperService } from '../services/whisper.service';
 import { TranscriptsRepository } from '../database/repositories/transcripts.repo';
+import { OllamaService } from '../services/ollama.service';
 
-export function registerWhisperIpc(): void {
+export function registerWhisperIpc(mainWindow?: BrowserWindow): void {
   const whisper = WhisperService.getInstance();
   const repo = new TranscriptsRepository();
+  const ollama = OllamaService.getInstance();
 
   ipcMain.handle('whisper:status', async () => {
     return whisper.getStatus();
@@ -29,5 +31,33 @@ export function registerWhisperIpc(): void {
 
   ipcMain.handle('whisper:install-ffmpeg', async () => {
     return whisper.installFfmpegViaWinget();
+  });
+
+  ipcMain.handle('whisper:install-pip', async () => {
+    return whisper.installWhisperViaPip();
+  });
+
+  ipcMain.handle('whisper:transcribe-module', async (_, moduleId: string) => {
+    return whisper.transcribeModule(moduleId, (p) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('whisper:batch-progress', { moduleId, ...p });
+      }
+    });
+  });
+
+  ipcMain.handle('ollama:status', async () => {
+    return ollama.getStatus();
+  });
+
+  ipcMain.handle('ollama:summarize', async (_, data: { transcriptText: string; lessonTitle: string; model?: string }) => {
+    return ollama.summarizeTranscript(data.transcriptText, data.lessonTitle, data.model);
+  });
+
+  ipcMain.handle('ollama:flashcards', async (_, data: { transcriptText: string; lessonTitle: string; model?: string }) => {
+    return ollama.generateFlashcards(data.transcriptText, data.lessonTitle, data.model);
+  });
+
+  ipcMain.handle('ollama:quiz', async (_, data: { transcriptText: string; lessonTitle: string; model?: string }) => {
+    return ollama.generateQuiz(data.transcriptText, data.lessonTitle, data.model);
   });
 }

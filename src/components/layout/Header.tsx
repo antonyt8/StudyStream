@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Search, Plus, Flame, Clock, BookOpen, Play, FileText, X, ArrowRight, Loader2, Mic, FolderArchive } from 'lucide-react';
+import { Search, Plus, Flame, Clock, BookOpen, Play, FileText, X, ArrowRight, Loader2, Mic, FolderArchive, Layers } from 'lucide-react';
 import { GlobalSearchResult } from '../../types';
 
 interface HeaderProps {
@@ -8,6 +8,7 @@ interface HeaderProps {
   onOpenAddSource: () => void;
   onSelectCourse?: (courseId: string) => void;
   onOpenPlayer?: (courseId: string, lessonId: string, initialTime?: number) => void;
+  onOpenFlashcards?: () => void;
   streakDays?: number;
   todayMinutes?: number;
 }
@@ -18,6 +19,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAddSource,
   onSelectCourse,
   onOpenPlayer,
+  onOpenFlashcards,
   streakDays = 0,
   todayMinutes = 0
 }) => {
@@ -88,7 +90,8 @@ export const Header: React.FC<HeaderProps> = ({
       results.lessons.length +
       results.notes.length +
       (results.materials?.length || 0) +
-      (results.transcripts?.length || 0)
+      (results.transcripts?.length || 0) +
+      (results.flashcards?.length || 0)
     : 0;
 
   const handleClear = () => {
@@ -307,6 +310,36 @@ export const Header: React.FC<HeaderProps> = ({
                         </p>
                       </div>
                       <ArrowRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-emerald-400 shrink-0" />
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Flashcards Category */}
+              {results.flashcards && results.flashcards.length > 0 && (
+                <div className="space-y-1 pt-1">
+                  <div className="px-3 pt-1 text-[10px] font-bold uppercase tracking-wider text-purple-400 flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>Flashcards ({results.flashcards.length})</span>
+                  </div>
+                  {results.flashcards.map((fc) => (
+                    <button
+                      key={fc.id}
+                      onClick={() => {
+                        setIsDropdownOpen(false);
+                        onOpenFlashcards?.();
+                      }}
+                      className="w-full text-left p-2.5 rounded-xl hover:bg-background-elevated transition-colors flex items-center justify-between group"
+                    >
+                      <div className="min-w-0 pr-2">
+                        <div className="text-xs font-semibold text-slate-100 group-hover:text-purple-300 truncate">
+                          {fc.front_text}
+                        </div>
+                        <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                          {fc.course_title} • {fc.back_text}
+                        </div>
+                      </div>
+                      <ArrowRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-purple-400 shrink-0" />
                     </button>
                   ))}
                 </div>

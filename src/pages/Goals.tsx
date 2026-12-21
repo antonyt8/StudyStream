@@ -1,12 +1,25 @@
 import React, { useEffect, useState } from 'react';
 import { StudyGoal, StudyTask, Course } from '../types';
-import { Target, CheckCircle2, Circle, Plus, Trash2, Clock, Calendar, Flame } from 'lucide-react';
+import { Target, CheckCircle2, Circle, Plus, Trash2, Clock, Calendar, Flame, RotateCcw, Sparkles, Play } from 'lucide-react';
+import { useFeedback } from '../components/common/FeedbackProvider';
 
-export const GoalsPage: React.FC = () => {
+interface GoalsPageProps {
+  onOpenPlayer?: (courseId: string, lessonId: string) => void;
+}
+
+export const GoalsPage: React.FC<GoalsPageProps> = ({ onOpenPlayer }) => {
+  const { toast } = useFeedback();
   const [goals, setGoals] = useState<StudyGoal[]>([]);
   const [tasks, setTasks] = useState<StudyTask[]>([]);
   const [courses, setCourses] = useState<Course[]>([]);
   const [stats, setStats] = useState<any>(null);
+
+  // Study Cycle Planner state
+  const [cycleItems, setCycleItems] = useState<any[]>([]);
+  const [suggestedCycle, setSuggestedCycle] = useState<any | null>(null);
+  const [cycleCourseId, setCycleCourseId] = useState('');
+  const [cycleSubject, setCycleSubject] = useState('');
+  const [cycleHours, setCycleHours] = useState(4);
 
   // New task form state
   const [taskTitle, setTaskTitle] = useState('');
@@ -20,16 +33,21 @@ export const GoalsPage: React.FC = () => {
   const loadData = async () => {
     try {
       if (window.api) {
-        const [gList, tList, cList, dStats] = await Promise.all([
+        const [gList, tList, cList, dStats, cycList, cycNext] = await Promise.all([
           window.api.listGoals(),
           window.api.listTasks(),
           window.api.listCourses(),
-          window.api.getDashboardStats()
+          window.api.getDashboardStats(),
+          window.api.listStudyCycle ? window.api.listStudyCycle() : Promise.resolve([]),
+          window.api.getSuggestedCycleNext ? window.api.getSuggestedCycleNext() : Promise.resolve(null)
         ]);
         setGoals(gList);
         setTasks(tList);
         setCourses(cList);
         setStats(dStats);
+        setCycleItems(cycList || []);
+        setSuggestedCycle(cycNext || null);
+        if (!cycleCourseId && cList.length > 0) setCycleCourseId(cList[0].id);
 
         const daily = gList.find((g: StudyGoal) => g.goal_type === 'daily_minutes');
         if (daily) setDailyGoalMinutes(daily.target_value);
@@ -297,6 +315,167 @@ export const GoalsPage: React.FC = () => {
               Nenhuma tarefa cadastrada. Adicione tarefas acima para organizar seu cronograma de estudos.
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Ciclo de Estudos por Matéria */}
+      <div className="space-y-4 pt-2 border-t border-border/60">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <Sparkles className="w-5 h-5 text-primary-400" />
+              <span>Ciclo de Estudos Semanal por Matéria</span>
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Defina metas semanais por disciplina e deixe o sistema sugerir a próxima matéria para manter o estudo balanceado.
+            </p>
+          </div>
+          {cycleItems.length > 0 && (
+            <button
+              type="button"
+              onClick={async () => {
+                await window.api?.resetStudyCycleWeek?.();
+                toast.success('Horas semanais do ciclo zeradas!');
+                loadData();
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-background-surface border border-border hover:border-slate-500 text-xs font-semibold text-slate-300 hover:text-white transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Nova Semana</span>
+            </button>
+          )}
+        </div>
+
+        {suggestedCycle && (
+          <div className="p-4 rounded-xl bg-primary-600/10 border border-primary-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-primary-400">
+                Sugestão para estudar agora
+              </div>
+              <div className="text-sm font-bold text-white mt-0.5">
+                {suggestedCycle.subject_name}{' '}
+                <span className="text-xs font-normal text-slate-400">({suggestedCycle.course_title})</span>
+              </div>
+              {suggestedCycle.next_lesson_title && (
+                <div className="text-xs text-slate-300 mt-0.5">
+                  Próxima aula: {suggestedCycle.next_lesson_title}
+                </div>
+              )}
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="text-xs font-semibold text-primary-300">
+                {Math.round((suggestedCycle.studied_minutes_week / Math.max(1, suggestedCycle.target_minutes_week)) * 100)}% da meta semanal
+              </span>
+              {suggestedCycle.next_lesson_id && onOpenPlayer && (
+                <button
+                  type="button"
+                  onClick={() => onOpenPlayer(suggestedCycle.course_id, suggestedCycle.next_lesson_id)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary-600 hover:bg-primary-500 text-white text-xs font-semibold shadow-glow transition-all"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span>Abrir Próxima Aula</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!cycleCourseId || !cycleSubject.trim() || !window.api?.addStudyCycleItem) return;
+            await window.api.addStudyCycleItem({
+              courseId: cycleCourseId,
+              subjectName: cycleSubject.trim(),
+              targetMinutesWeek: Math.max(1, cycleHours) * 60
+            });
+            setCycleSubject('');
+            toast.success('Matéria adicionada ao ciclo!');
+            loadData();
+          }}
+          className="flex flex-wrap gap-2 bg-background-surface/60 p-3 rounded-xl border border-border"
+        >
+          <select
+            value={cycleCourseId}
+            onChange={(e) => setCycleCourseId(e.target.value)}
+            className="bg-background border border-border text-xs text-slate-200 rounded-lg px-3 py-2 focus:outline-none focus:border-primary-500 max-w-[220px]"
+          >
+            {courses.map((c) => (
+              <option key={c.id} value={c.id}>{c.title}</option>
+            ))}
+          </select>
+          <input
+            type="text"
+            value={cycleSubject}
+            onChange={(e) => setCycleSubject(e.target.value)}
+            placeholder="Nome da matéria (ex: Direito Constitucional)"
+            className="flex-1 min-w-[200px] bg-background border border-border text-xs text-slate-200 rounded-lg px-3 py-2 focus:outline-none focus:border-primary-500"
+          />
+          <div className="flex items-center gap-1.5">
+            <input
+              type="number"
+              min={1}
+              max={60}
+              value={cycleHours}
+              onChange={(e) => setCycleHours(Number(e.target.value))}
+              className="w-16 bg-background border border-border text-xs text-slate-200 rounded-lg px-2.5 py-2 text-center focus:outline-none focus:border-primary-500"
+            />
+            <span className="text-xs text-slate-400">h/sem</span>
+          </div>
+          <button
+            type="submit"
+            disabled={!cycleSubject.trim() || !cycleCourseId}
+            className="flex items-center gap-1.5 px-4 py-2 bg-primary-600 hover:bg-primary-500 disabled:opacity-50 text-white rounded-lg text-xs font-semibold"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Adicionar Matéria</span>
+          </button>
+        </form>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {cycleItems.map((item) => {
+            const pct = Math.min(100, Math.round((item.studied_minutes_week / Math.max(1, item.target_minutes_week)) * 100));
+            return (
+              <div key={item.id} className="p-4 rounded-xl bg-background-surface/80 border border-border space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-white truncate">{item.subject_name}</div>
+                    <div className="text-[11px] text-slate-400 truncate">{item.course_title}</div>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await window.api?.logStudyCycleMinutes?.(item.id, 30);
+                        loadData();
+                      }}
+                      className="px-2 py-1 rounded bg-primary-600/20 hover:bg-primary-600/35 text-primary-300 text-[11px] font-semibold"
+                      title="Registrar +30 minutos estudados nesta matéria"
+                    >
+                      +30m
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await window.api?.deleteStudyCycleItem?.(item.id);
+                        loadData();
+                      }}
+                      className="p-1 text-slate-500 hover:text-rose-400"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span>{(item.studied_minutes_week / 60).toFixed(1)}h / {(item.target_minutes_week / 60).toFixed(1)}h</span>
+                  <span className="font-semibold text-white">{pct}%</span>
+                </div>
+                <div className="w-full h-1.5 bg-background rounded-full overflow-hidden">
+                  <div className="h-full bg-primary-500 rounded-full transition-all" style={{ width: `${pct}%` }} />
+                </div>
+              </div>
+            );
+          })}
         </div>
       </div>
     </div>

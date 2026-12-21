@@ -14,26 +14,30 @@ O **StudyStream Desktop** é uma aplicação desktop nativa para Windows desenvo
   - Indexação remota veloz em lote via comandos estruturados `lsjson`.
   - Servidor local loopback HTTP com suporte a **HTTP Range (Status 206 Partial Content)**, permitindo busca na linha do tempo (seek) de arquivos no Google Drive sem baixar o vídeo inteiro antes de iniciar a reprodução.
 - **Player de Vídeo Profissional**:
-  - Reprodução fluida de arquivos locais (.mp4, .mkv, .webm, .mov, etc.) e remotos, com launcher em 1 clique para **VLC / MPV / PotPlayer**.
+  - Reprodução fluida de arquivos locais (.mp4, .mkv, .webm, .mov, etc.) e remotos (Google Drive e Telegram), com launcher em 1 clique para **VLC / MPV / PotPlayer**.
+  - **Timer Pomodoro Integrado (25/5 e 50/10)** com alerta sonoro e pausa automática opcional ao concluir o foco.
   - Controle de velocidade (0.75x, 1x, 1.25x, 1.5x, 1.75x, 2x, 2.5x).
   - **Volume Boost até 300% & Realce de Voz (Equalizador)** via Web Audio API com compressor dinâmico.
-  - **Visualizador de PDF Integrado & Split Screen Redimensionável**: Estude o vídeo e a apostila PDF lado a lado com memória da última página lida.
+  - **Visualizador de PDF Integrado, Split Screen Redimensionável & Desbloqueio de PDFs**: Estude vídeo e apostila lado a lado por módulo e remova senhas em lote com `pypdf`/`qpdf`.
   - Atalhos de teclado (Espaço para Play/Pause, Setas para avançar/retroceder e volume, F para tela cheia, N/P para próxima/anterior).
   - Retomada automática da posição onde parou e conclusão inteligente ao atingir 90% do vídeo.
-- **Modo de Estudo, Flashcards SRS & Transcrição Local**:
+- **Modo de Estudo, Flashcards SRS, Ciclo de Estudos & IA Local**:
   - Anotações vinculadas ao segundo exato da aula com captura de print da tela e exportação Markdown (`.md`).
-  - **Flashcards SRS (Algoritmo SM-2 estilo Anki)**: Criação direta a partir das anotações/prints e central de revisão diária.
-  - **Transcrição Local (Whisper IA)**: Geração de legendas `.vtt` offline, busca por palavras faladas e setup assistido (download de modelo `ggml-base` e FFmpeg via WinGet).
+  - **Flashcards SRS (Algoritmo SM-2 estilo Anki)**: Busca, edição, revisão diária e exportação para **Anki (`.tsv`)**.
+  - **Ciclo de Estudos Semanal**: Planejador por matéria que sugere automaticamente o próximo assunto para manter o estudo balanceado.
+  - **Transcrição Local (Whisper IA) + Ollama**: Geração de legendas `.vtt` por aula ou por módulo em lote, setup assistido (`pip` / FFmpeg / modelo `ggml-base`) e resumo/geração de flashcards via **Ollama** local (`127.0.0.1:11434`).
+- **Integração Telegram (MTProto)**:
+  - Streaming direto de canais/grupos, mapeamento de **Forum Topics** como módulos, download offline e envio de cursos com opção de cancelamento e sessão criptografada via **DPAPI (`safeStorage`)**.
 - **Produtividade, Busca Global & Estatísticas**:
   - **Heatmap Anual de Consistência (365 dias estilo GitHub)** e **Gráfico Semanal (Seg–Dom)** no Dashboard.
   - Metas diárias e semanais, cronômetro de tempo líquido estudado, ofensiva (streaks) e lista de tarefas.
-  - **Busca Global (`Ctrl + K`)** abrangendo cursos, aulas, anotações, apostilas PDF e transcrições.
-- **Modo Offline & Downloads**:
-  - Fila de downloads assíncronos com taxa de transferência e porcentagem em tempo real.
-  - Associação automática do arquivo baixado à aula existente para visualização sem internet.
+  - **Busca Global (`Ctrl + K`)** abrangendo cursos, aulas, anotações, apostilas PDF, transcrições e flashcards.
+- **Modo Offline, Uso de Disco & Downloads**:
+  - Fila de downloads assíncronos (2 downloads simultâneos) com taxa de transferência, **Baixar Curso**, **Baixar Módulo** e **Baixar Materiais (PDFs)**.
+  - Painel de **Uso de Disco & Limpeza Seletiva** (downloads offline, cache de PDFs desbloqueados e temporários).
 - **Persistência Confiável & Backup Automático em Nuvem**:
-  - Banco SQLite (`studystream.db`) com transações ACID, migrações versionadas e verificação de integridade (`PRAGMA integrity_check`).
-  - **Backup Automático no Google Drive** via Rclone (`.studystream_backup/studystream.db`) com restauração em 1 clique.
+  - Banco SQLite (`studystream.db`) com transações ACID, migrações versionadas, criptografia DPAPI para credenciais e verificação de integridade (`PRAGMA integrity_check`).
+  - **Backup Automático no Google Drive** via Rclone (`.studystream_backup/studystream.db`) com restauração em 1 clique e checagem de atualizações no GitHub Releases.
 
 ---
 
@@ -204,8 +208,8 @@ O projeto conta com um conjunto completo de testes automatizados com 100% de apr
 | `tests/database.test.ts` | Schema SQLite, Repositórios, Auto-conclusão 90%, Streaks, Notas, Flashcards SM-2, Heatmap, Gráfico Semanal e Pesquisa Global | 15/15 Aprovados |
 | `tests/library.test.ts` | Indexador de diretórios locais, agrupamento Módulos/Aulas e ordenação natural | 4/4 Aprovados |
 | `tests/rclone.test.ts` | Detecção da versão instalada do Rclone e listagem segura de remotes (`gdrive:`) | 2/2 Aprovados |
-| `tests/services.test.ts` | Parser WebVTT do Whisper, diagnóstico de binários e Backup/Restauração em Nuvem (Rclone mock) | 3/3 Aprovados |
-| **Total** | **Testes de Integração e Unidade** | **29/29 Aprovados (100%)** |
+| `tests/services.test.ts` | Parser WebVTT do Whisper, diagnóstico de binários, Backup em Nuvem, DPAPI (`secret-storage`), `PdfUnlockService`, `TelegramService`, `Flashcards.update`, `StudyCycleRepository`, `OllamaService` e `parsePlaybackRange` | 9/9 Aprovados |
+| **Total** | **Testes de Integração e Unidade** | **35/35 Aprovados (100%)** |
 
 ---
 

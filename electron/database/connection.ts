@@ -193,6 +193,25 @@ export class DatabaseService {
     } catch (err) {
       console.warn('Transcripts migration notice:', err);
     }
+
+    // Ensure study_cycle_items table exists (Weekly Study Cycle Planner)
+    try {
+      this.db.run(`
+        CREATE TABLE IF NOT EXISTS study_cycle_items (
+          id TEXT PRIMARY KEY,
+          course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+          module_id TEXT REFERENCES modules(id) ON DELETE SET NULL,
+          subject_name TEXT NOT NULL,
+          target_minutes_week INTEGER NOT NULL DEFAULT 120,
+          studied_minutes_week INTEGER NOT NULL DEFAULT 0,
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+      `);
+      this.db.run(`CREATE INDEX IF NOT EXISTS idx_study_cycle_course ON study_cycle_items(course_id);`);
+    } catch (err) {
+      console.warn('Study cycle migration notice:', err);
+    }
   }
 
   public getDbPath(): string {

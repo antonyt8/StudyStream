@@ -12,6 +12,7 @@ import { RcloneService } from './rclone.service';
 import { TelegramService } from './telegram.service';
 import { PdfUnlockService } from './pdf-unlock.service';
 import { SettingsRepository } from '../database/repositories/settings.repo';
+import { AppLogger } from './app-logger';
 
 export function parsePlaybackRange(value: string | undefined, fileSize: number): { start: number; end: number } | null {
   if (!value) return null;
@@ -32,9 +33,13 @@ export class PlaybackService {
   private localServerPort: number = 0;
   private playbackTokens = new Map<string, number>();
   private activePrefetches = new Map<string, http.ClientRequest>();
+  private tgRangeCache = new Map<string, Buffer>();
+  private tgRangeCacheBytes = 0;
+  private readonly MAX_TG_CACHE_BYTES = 32 * 1024 * 1024;
   private sourcesRepo = new SourcesRepository();
   private settingsRepo = new SettingsRepository();
   private rcloneService = RcloneService.getInstance();
+  private logger = AppLogger.getInstance();
 
   private constructor() {
     this.startLocalServer();
@@ -123,9 +128,33 @@ export class PlaybackService {
             let aborted = false;
             req.on('aborted', () => { aborted = true; });
             res.on('close', () => { aborted = true; });
+            const cacheKey = `${chatId}:${msgId}:${start}:${end}`;
+            const cached = this.tgRangeCache.get(cacheKey);
+            if (cached) {
+              this.tgRangeCache.delete(cacheKey);
+              this.tgRangeCache.set(cacheKey, cached);
+              res.write(cached);
+              if (!res.writableEnded) res.end();
+              return;
+            }
+            const collected: Buffer[] = [];
+            const shouldCache = end - start + 1 <= 2 * 1024 * 1024;
             for await (const chunk of tg.streamRange(chatId, msgId, start, end)) {
               if (aborted || res.destroyed) break;
+              if (shouldCache) collected.push(chunk);
               res.write(chunk);
+            }
+            if (!aborted && shouldCache && collected.length > 0) {
+              const buf = Buffer.concat(collected);
+              while (this.tgRangeCacheBytes + buf.length > this.MAX_TG_CACHE_BYTES && this.tgRangeCache.size > 0) {
+                const oldestKey = this.tgRangeCache.keys().next().value;
+                if (!oldestKey) break;
+                const old = this.tgRangeCache.get(oldestKey);
+                this.tgRangeCache.delete(oldestKey);
+                if (old) this.tgRangeCacheBytes -= old.length;
+              }
+              this.tgRangeCache.set(cacheKey, buf);
+              this.tgRangeCacheBytes += buf.length;
             }
             if (!res.writableEnded) res.end();
             return;
@@ -385,8 +414,8 @@ export class PlaybackService {
               }
             }
           }
-        } catch (subErr) {
-          console.warn('Subtitle scan notice:', subErr);
+        } catch (subErr: any) {
+          this.logger.warn('Subtitle scan notice', { error: subErr?.message || String(subErr) });
         }
 
         return {
@@ -479,8 +508,8 @@ export class PlaybackService {
             return {
               url: `http://127.0.0.1:${this.localServerPort}/material?file=${encoded}&token=${token}`
             };
-          } catch (unlockErr) {
-            console.warn('On-the-fly PDF unlock notice:', unlockErr);
+          } catch (unlockErr: any) {
+            this.logger.warn('On-the-fly PDF unlock notice', { error: unlockErr?.message || String(unlockErr) });
           }
         }
       }

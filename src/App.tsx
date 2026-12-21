@@ -158,6 +158,10 @@ export default function App() {
           onOpenAddSource={() => setIsAddSourceOpen(true)}
           onSelectCourse={(id) => setSelectedCourseId(id)}
           onOpenPlayer={handleOpenPlayer}
+          onOpenFlashcards={() => {
+            setSelectedCourseId(null);
+            setActivePage('flashcards');
+          }}
           streakDays={stats?.studyStreakDays || 0}
           todayMinutes={stats ? Math.round(stats.todayStudySeconds / 60) : 0}
         />
@@ -231,7 +235,7 @@ export default function App() {
             )}
 
             {activePage === 'goals' && (
-              <GoalsPage />
+              <GoalsPage onOpenPlayer={handleOpenPlayer} />
             )}
 
             {activePage === 'downloads' && (

@@ -519,6 +519,10 @@ Suíte de testes automatizados com **Vitest**:
 - **Produtividade & Métricas Avançadas**: Heatmap anual de consistência (estilo GitHub), Gráfico Semanal no Dashboard, Busca Global ampliada (PDFs + Transcrições) e Backup Automático em Nuvem no Google Drive.
 - **Transcrição Local (Whisper IA)**: Extração via FFmpeg, transcrição offline com busca de falas e setup assistido no Windows.
 
-### Fase 12: Próximas Expansões
-- Temporizador Pomodoro integrado na barra do player com pausas automáticas.
-- Ciclo de Estudos semanal por matéria e geração de simulados via IA local.
+### Fase 12: Produtividade Avançada, Telegram, PDFs & IA Local (Concluída)
+- **Temporizador Pomodoro Integrado**: Widget na barra superior do player (`25/5` e `50/10`) com alerta sonoro e pausa automática opcional do vídeo.
+- **Ciclo de Estudos Semanal por Matéria**: Planejador em Metas com sugestão automática da próxima matéria e aula para manter o estudo balanceado.
+- **Integração Telegram (MTProto)**: Streaming direto de canais/grupos, mapeamento de *Forum Topics* como módulos, download offline e envio de cursos com cancelamento.
+- **Segurança DPAPI (`safeStorage`)**: Criptografia nativa do Windows para `telegramSession`, `telegramApiHash` e `pdf_password` no SQLite.
+- **PDFs & Downloads**: Download em lote de apostilas/materiais (`Baixar Materiais`), remoção de senha em lote (`pypdf`/`qpdf`), fila de downloads paralela (2 simultâneos) e painel de **Uso de Disco & Limpeza Seletiva**.
+- **IA Local & Anki**: Transcrição Whisper em lote por módulo, setup via `pip`, resumo e geração de flashcards via **Ollama** (`127.0.0.1:11434`), busca/edição/exportação `.tsv` para Anki, notificações via Toasts (`FeedbackProvider`), busca global `Ctrl + K` com flashcards e checagem de atualizações no GitHub Releases.

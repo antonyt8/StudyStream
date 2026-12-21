@@ -194,6 +194,74 @@ export function registerSettingsIpc(mainWindow: BrowserWindow): void {
     }
   });
 
+  const getDirSize = (dirPath: string): number => {
+    if (!dirPath || !fs.existsSync(dirPath)) return 0;
+    let total = 0;
+    try {
+      const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+      for (const entry of entries) {
+        const full = path.join(dirPath, entry.name);
+        if (entry.isDirectory()) {
+          total += getDirSize(full);
+        } else if (entry.isFile()) {
+          try {
+            total += fs.statSync(full).size;
+          } catch {}
+        }
+      }
+    } catch {}
+    return total;
+  };
+
+  ipcMain.handle('settings:disk-usage', async () => {
+    const settings = settingsRepo.getAll();
+    const offlinePath = settings.defaultDownloadPath || path.join(process.env.USERPROFILE || process.cwd(), 'Downloads', 'StudyStream');
+    const unlockedCachePath = path.join(app.getPath('userData'), 'StudyStream_Unlocked');
+    const tempCachePath = path.join(app.getPath('userData'), 'temp');
+
+    const offlineDownloadsBytes = getDirSize(offlinePath);
+    const unlockedPdfCacheBytes = getDirSize(unlockedCachePath);
+    const tempCacheBytes = getDirSize(tempCachePath);
+
+    return {
+      offlineDownloadsBytes,
+      unlockedPdfCacheBytes,
+      tempCacheBytes,
+      totalBytes: offlineDownloadsBytes + unlockedPdfCacheBytes + tempCacheBytes,
+      offlinePath,
+      unlockedCachePath,
+      tempCachePath
+    };
+  });
+
+  ipcMain.handle('settings:clear-disk-bucket', async (_, bucket: 'offline' | 'unlocked-pdfs' | 'temp') => {
+    try {
+      const settings = settingsRepo.getAll();
+      const target =
+        bucket === 'offline'
+          ? (settings.defaultDownloadPath || path.join(process.env.USERPROFILE || process.cwd(), 'Downloads', 'StudyStream'))
+          : bucket === 'unlocked-pdfs'
+            ? path.join(app.getPath('userData'), 'StudyStream_Unlocked')
+            : path.join(app.getPath('userData'), 'temp');
+
+      if (fs.existsSync(target)) {
+        for (const entry of fs.readdirSync(target)) {
+          try {
+            fs.rmSync(path.join(target, entry), { recursive: true, force: true });
+          } catch {}
+        }
+      }
+      if (bucket === 'offline') {
+        db.run(`UPDATE lessons SET local_path = NULL`);
+        db.run(`DELETE FROM downloads`);
+      }
+      return { success: true };
+    } catch (err: any) {
+      logger.error(`[Settings] Erro ao limpar bucket ${bucket}`, err);
+      return { success: false, error: err.message };
+    }
+  });
+
   ipcMain.handle('settings:reset-local-data', async () => {
     try {
       db.transaction(() => {
@@ -216,5 +284,67 @@ export function registerSettingsIpc(mainWindow: BrowserWindow): void {
     } catch (err: any) {
       return { success: false, error: err.message };
     }
+  });
+
+  ipcMain.handle('settings:check-updates', async () => {
+    const currentVersion = app.getVersion();
+    try {
+      const res = await fetch('https://api.github.com/repos/antonyt8/StudyStream/releases/latest', {
+        headers: { 'User-Agent': 'StudyStream-Desktop' },
+        signal: AbortSignal.timeout(6000)
+      });
+      if (!res.ok) {
+        return { currentVersion, hasUpdate: false, error: `GitHub API retornou HTTP ${res.status}` };
+      }
+      const data: any = await res.json();
+      const latestTag = String(data?.tag_name || '').replace(/^v/i, '').trim();
+      const hasUpdate = Boolean(latestTag && latestTag !== currentVersion);
+      const exeAsset = Array.isArray(data?.assets)
+        ? data.assets.find((a: any) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.exe'))
+        : null;
+      return {
+        currentVersion,
+        latestVersion: latestTag || currentVersion,
+        hasUpdate,
+        releaseUrl: data?.html_url || 'https://github.com/antonyt8/StudyStream/releases',
+        downloadUrl: exeAsset?.browser_download_url || data?.html_url || 'https://github.com/antonyt8/StudyStream/releases'
+      };
+    } catch (err: any) {
+      return { currentVersion, hasUpdate: false, error: err?.message || 'Não foi possível verificar atualizações.' };
+    }
+  });
+
+  ipcMain.handle('settings:download-update', async (_, url: string) => {
+    if (!url || (!url.startsWith('https://github.com/') && !url.startsWith('https://objects.githubusercontent.com/'))) {
+      throw new Error('URL de atualização inválida');
+    }
+    await shell.openExternal(url);
+    return { success: true };
+  });
+
+  ipcMain.handle('settings:vacuum-db', async () => {
+    try {
+      db.run('VACUUM;');
+      db.saveImmediate();
+      const dbPath = db.getDbPath();
+      const sizeBytes = fs.existsSync(dbPath) ? fs.statSync(dbPath).size : 0;
+      return { success: true, sizeBytes };
+    } catch (err: any) {
+      logger.error('[Settings] Erro ao executar VACUUM', err);
+      return { success: false, error: err?.message || 'Falha ao compactar banco' };
+    }
+  });
+
+  ipcMain.handle('settings:get-diagnostics', async () => {
+    const dbPath = db.getDbPath();
+    const dbSize = fs.existsSync(dbPath) ? fs.statSync(dbPath).size : 0;
+    const recent = logger.getRecentLines(60);
+    return [
+      `StudyStream Desktop v${app.getVersion()}`,
+      `Platform: ${process.platform} (${process.arch}) | Electron: ${process.versions.electron} | Node: ${process.versions.node}`,
+      `DB Size: ${(dbSize / (1024 * 1024)).toFixed(2)} MB`,
+      `--- Recent Logs (${recent.length}) ---`,
+      ...recent
+    ].join('\n');
   });
 }

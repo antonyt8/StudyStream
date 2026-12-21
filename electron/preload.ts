@@ -101,6 +101,12 @@ const api = {
   startDownload: (lessonId: string) => ipcRenderer.invoke('downloads:start', lessonId),
   startBatchDownload: (lessonIds: string[]) => ipcRenderer.invoke('downloads:start-batch', lessonIds),
   startCourseDownload: (courseId: string) => ipcRenderer.invoke('downloads:start-course', courseId),
+  startMaterialsDownload: (courseId: string) => ipcRenderer.invoke('downloads:start-materials', courseId),
+  onMaterialsDownloadProgress: (callback: (data: { courseId: string; current: number; total: number; title: string }) => void) => {
+    const handler = (_: any, data: any) => callback(data);
+    ipcRenderer.on('downloads:materials-progress', handler);
+    return () => ipcRenderer.removeListener('downloads:materials-progress', handler);
+  },
   pauseAllDownloads: () => ipcRenderer.invoke('downloads:pause-all'),
   clearCompletedDownloads: () => ipcRenderer.invoke('downloads:clear-completed'),
   cancelDownload: (id: string) => ipcRenderer.invoke('downloads:cancel', id),
@@ -138,6 +144,13 @@ const api = {
   openPath: (targetPath: string) => ipcRenderer.invoke('settings:open-path', targetPath),
   exportUserDataJson: () => ipcRenderer.invoke('settings:export-json'),
   clearCache: () => ipcRenderer.invoke('settings:clear-cache'),
+  getDiskUsage: () => ipcRenderer.invoke('settings:disk-usage'),
+  clearDiskBucket: (bucket: 'offline' | 'unlocked-pdfs' | 'temp') =>
+    ipcRenderer.invoke('settings:clear-disk-bucket', bucket),
+  checkUpdates: () => ipcRenderer.invoke('settings:check-updates'),
+  downloadUpdate: (url: string) => ipcRenderer.invoke('settings:download-update', url),
+  vacuumDatabase: () => ipcRenderer.invoke('settings:vacuum-db'),
+  getDiagnostics: () => ipcRenderer.invoke('settings:get-diagnostics'),
   openLogs: () => ipcRenderer.invoke('settings:open-logs'),
   resetLocalData: () => ipcRenderer.invoke('settings:reset-local-data'),
 
@@ -155,6 +168,8 @@ const api = {
     ipcRenderer.invoke('flashcards:create', data),
   reviewFlashcard: (data: { id: string; rating: 'again' | 'hard' | 'good' | 'easy' }) =>
     ipcRenderer.invoke('flashcards:review', data),
+  updateFlashcard: (data: { id: string; frontText: string; backText: string }) =>
+    ipcRenderer.invoke('flashcards:update', data),
   deleteFlashcard: (id: string) => ipcRenderer.invoke('flashcards:delete', id),
 
   // Cloud Backup (Google Drive)
@@ -169,6 +184,32 @@ const api = {
   searchTranscripts: (courseId: string, query: string) => ipcRenderer.invoke('whisper:search', courseId, query),
   downloadWhisperModel: () => ipcRenderer.invoke('whisper:download-model'),
   installFfmpegWinget: () => ipcRenderer.invoke('whisper:install-ffmpeg'),
+  installWhisperPip: () => ipcRenderer.invoke('whisper:install-pip'),
+  transcribeModule: (moduleId: string) => ipcRenderer.invoke('whisper:transcribe-module', moduleId),
+  onWhisperBatchProgress: (callback: (data: { moduleId: string; current: number; total: number; title: string }) => void) => {
+    const handler = (_: any, data: any) => callback(data);
+    ipcRenderer.on('whisper:batch-progress', handler);
+    return () => ipcRenderer.removeListener('whisper:batch-progress', handler);
+  },
+
+  // Local AI (Ollama)
+  getOllamaStatus: () => ipcRenderer.invoke('ollama:status'),
+  summarizeTranscriptOllama: (data: { transcriptText: string; lessonTitle: string; model?: string }) =>
+    ipcRenderer.invoke('ollama:summarize', data),
+  generateFlashcardsOllama: (data: { transcriptText: string; lessonTitle: string; model?: string }) =>
+    ipcRenderer.invoke('ollama:flashcards', data),
+  generateQuizOllama: (data: { transcriptText: string; lessonTitle: string; model?: string }) =>
+    ipcRenderer.invoke('ollama:quiz', data),
+
+  // Study Cycle Planner
+  listStudyCycle: () => ipcRenderer.invoke('study-cycle:list'),
+  getSuggestedCycleNext: () => ipcRenderer.invoke('study-cycle:suggested'),
+  addStudyCycleItem: (data: { courseId: string; moduleId?: string; subjectName: string; targetMinutesWeek: number }) =>
+    ipcRenderer.invoke('study-cycle:add', data),
+  logStudyCycleMinutes: (id: string, minutes: number) =>
+    ipcRenderer.invoke('study-cycle:log-minutes', id, minutes),
+  resetStudyCycleWeek: () => ipcRenderer.invoke('study-cycle:reset-week'),
+  deleteStudyCycleItem: (id: string) => ipcRenderer.invoke('study-cycle:delete', id),
 
   // Telegram MTProto
   getTelegramAuthStatus: () => ipcRenderer.invoke('telegram:auth-status'),
@@ -182,6 +223,7 @@ const api = {
     ipcRenderer.invoke('telegram:upload-file', data),
   uploadCourseToTelegram: (data: { courseId: string; chatId: string }) =>
     ipcRenderer.invoke('telegram:upload-course', data),
+  cancelTelegramUpload: () => ipcRenderer.invoke('telegram:cancel-upload'),
   onTelegramUploadProgress: (callback: (data: any) => void) => {
     const handler = (_: any, data: any) => callback(data);
     ipcRenderer.on('telegram:upload-progress', handler);

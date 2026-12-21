@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { CourseMaterial } from '../../types';
-import { FileText, ExternalLink, X, Loader2, AlertTriangle, GripVertical } from 'lucide-react';
+import { FileText, ExternalLink, X, Loader2, AlertTriangle, GripVertical, BookmarkPlus } from 'lucide-react';
 
 interface SplitPdfPaneProps {
   pdfMaterials: CourseMaterial[];
@@ -17,6 +17,7 @@ interface SplitPdfPaneProps {
   pdfError: string | null;
   widthPct: number;
   onWidthPctChange: (pct: number) => void;
+  onAnnotatePage?: (pdfTitle: string, page: number) => void;
   onClose: () => void;
 }
 
@@ -35,6 +36,7 @@ export const SplitPdfPane: React.FC<SplitPdfPaneProps> = ({
   pdfError,
   widthPct,
   onWidthPctChange,
+  onAnnotatePage,
   onClose
 }) => {
   const [isDragging, setIsDragging] = useState(false);
@@ -143,6 +145,20 @@ export const SplitPdfPane: React.FC<SplitPdfPaneProps> = ({
               className="w-12 bg-background border border-border rounded-md px-1.5 py-0.5 text-xs text-white text-center focus:outline-none focus:border-primary-500"
               title="Memorizar número da página atual desta apostila"
             />
+            {onAnnotatePage && selectedPdfId && (
+              <button
+                type="button"
+                onClick={() => {
+                  const mat = pdfMaterials.find((m) => m.id === selectedPdfId);
+                  onAnnotatePage(mat?.title || 'Apostila', pdfPage);
+                }}
+                className="ml-1 flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-[10px] font-semibold transition-colors"
+                title="Criar anotação vinculada ao minuto da aula + página atual do PDF"
+              >
+                <BookmarkPlus className="w-3 h-3" />
+                <span>Anotar Pág.</span>
+              </button>
+            )}
           </div>
         )}
 

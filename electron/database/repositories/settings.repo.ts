@@ -1,5 +1,8 @@
 import { DatabaseService } from '../connection';
 import { AppSettings } from '../../types';
+import { encryptSecret, decryptSecret } from '../../security/secret-storage';
+
+const SECRET_KEYS = new Set(['telegramApiHash', 'telegramSession']);
 
 export class SettingsRepository {
   private db = DatabaseService.getInstance();
@@ -35,18 +38,19 @@ export class SettingsRepository {
       whisperPath: map['whisperPath'] || '',
       whisperModelPath: map['whisperModelPath'] || '',
       telegramApiId: map['telegramApiId'] || '',
-      telegramApiHash: map['telegramApiHash'] || '',
-      telegramSession: map['telegramSession'] || ''
+      telegramApiHash: decryptSecret(map['telegramApiHash']),
+      telegramSession: decryptSecret(map['telegramSession'])
     };
   }
 
   public set(key: string, value: string): void {
     const now = new Date().toISOString();
+    const storedValue = SECRET_KEYS.has(key) ? encryptSecret(value) : value;
     this.db.run(`
       INSERT INTO settings (key, value, updated_at)
       VALUES (?, ?, ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-    `, [key, value, now]);
+    `, [key, storedValue, now]);
   }
 
   public updateMany(settings: Partial<AppSettings>): void {

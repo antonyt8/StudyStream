@@ -5,6 +5,7 @@ import { StringSession } from 'telegram/sessions';
 import bigInt from 'big-integer';
 import { SettingsRepository } from '../database/repositories/settings.repo';
 import { DatabaseService } from '../database/connection';
+import { AppLogger } from './app-logger';
 import { TelegramAuthStatus, TelegramDialogInfo } from '../types';
 
 export interface TelegramMediaEntry {
@@ -12,6 +13,7 @@ export interface TelegramMediaEntry {
   chatId: string;
   title: string;
   caption: string;
+  topicTitle?: string;
   fileName: string;
   fileSize: number;
   durationSeconds: number;
@@ -37,6 +39,20 @@ export class TelegramService {
   private pendingApiId: number | null = null;
   private pendingApiHash: string | null = null;
   private mediaCache = new Map<string, CachedTelegramMedia>();
+  private uploadCancelled = false;
+  private logger = AppLogger.getInstance();
+
+  public cancelUpload(): void {
+    this.uploadCancelled = true;
+  }
+
+  public isUploadCancelled(): boolean {
+    return this.uploadCancelled;
+  }
+
+  public resetUploadCancel(): void {
+    this.uploadCancelled = false;
+  }
 
   private constructor() {}
 
@@ -237,6 +253,29 @@ export class TelegramService {
     const entity = await client.getEntity(chatId);
     const items: TelegramMediaEntry[] = [];
 
+    // Resolve forum topics map if this supergroup has Forum Topics enabled
+    const topicMap = new Map<number, string>();
+    try {
+      if (entity instanceof Api.Channel && entity.forum) {
+        const topicsRes = await client.invoke(
+          new Api.channels.GetForumTopics({
+            channel: entity,
+            offsetDate: 0,
+            offsetId: 0,
+            offsetTopic: 0,
+            limit: 100
+          })
+        );
+        for (const t of (topicsRes as any).topics || []) {
+          if (t?.id && t?.title) {
+            topicMap.set(Number(t.id), String(t.title));
+          }
+        }
+      }
+    } catch (err: any) {
+      this.logger.warn('Forum topics lookup notice', { error: err?.message || String(err) });
+    }
+
     for await (const msg of client.iterMessages(entity, { limit })) {
       if (!msg || !msg.media || !(msg.media instanceof Api.MessageMediaDocument)) continue;
       const doc = msg.media.document;
@@ -265,11 +304,16 @@ export class TelegramService {
       const cleanName = fileName ? path.parse(fileName).name : `Aula ${msg.id}`;
       const title = firstLine && firstLine.length <= 140 ? firstLine : cleanName;
 
+      const replyHeader = msg.replyTo as any;
+      const topicId = Number(replyHeader?.replyToTopId || replyHeader?.replyToMsgId || 0);
+      const topicTitle = topicId && topicMap.has(topicId) ? topicMap.get(topicId) : undefined;
+
       items.push({
         msgId: msg.id,
         chatId: String(chatId),
         title,
         caption,
+        topicTitle,
         fileName: fileName || `${cleanName}${isPdf ? '.pdf' : '.mp4'}`,
         fileSize: Number(doc.size || 0),
         durationSeconds,

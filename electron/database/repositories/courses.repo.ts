@@ -1,5 +1,6 @@
 import { DatabaseService } from '../connection';
 import { Course, CourseModule, Lesson, GlobalSearchResult, CourseMaterial } from '../../types';
+import { encryptSecret, decryptSecret } from '../../security/secret-storage';
 
 export interface CourseFilter {
   search?: string;
@@ -93,6 +94,7 @@ export class CoursesRepository {
       const progressPercent = total > 0 ? Math.round((completed / total) * 100) : 0;
       return {
         ...row,
+        pdf_password: decryptSecret(row.pdf_password),
         total_lessons: total,
         completed_lessons: completed,
         progress_percent: progressPercent
@@ -221,7 +223,10 @@ export class CoursesRepository {
     if (updates.category_id !== undefined) { fields.push('category_id = ?'); params.push(updates.category_id); }
     if (updates.cover_path !== undefined) { fields.push('cover_path = ?'); params.push(updates.cover_path); }
     if (updates.status !== undefined) { fields.push('status = ?'); params.push(updates.status); }
-    if (updates.pdf_password !== undefined) { fields.push('pdf_password = ?'); params.push(updates.pdf_password || null); }
+    if (updates.pdf_password !== undefined) {
+      fields.push('pdf_password = ?');
+      params.push(updates.pdf_password ? encryptSecret(updates.pdf_password) : null);
+    }
 
     if (fields.length > 0) {
       fields.push('updated_at = ?');
@@ -400,6 +405,20 @@ export class CoursesRepository {
       // transcripts table might not exist in isolated unit DBs
     }
 
-    return { courses, lessons, notes, materials, transcripts };
+    // 6. Matched Flashcards
+    let flashcards: NonNullable<GlobalSearchResult['flashcards']> = [];
+    try {
+      flashcards = this.db.all<any>(`
+        SELECT f.id, f.course_id, c.title AS course_title, f.front_text, f.back_text
+        FROM flashcards f
+        JOIN courses c ON c.id = f.course_id
+        WHERE f.front_text LIKE ? OR f.back_text LIKE ?
+        LIMIT 6
+      `, [term, term]);
+    } catch {
+      // flashcards table might not exist in isolated unit DBs
+    }
+
+    return { courses, lessons, notes, materials, transcripts, flashcards };
   }
 }

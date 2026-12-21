@@ -35,7 +35,8 @@ import {
   ChevronLeft,
   Pin,
   Maximize2,
-  Send
+  Send,
+  Mic
 } from 'lucide-react';
 
 interface CourseDetailsProps {
@@ -79,6 +80,7 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
   const [editInstructor, setEditInstructor] = useState('');
   const [editDescription, setEditDescription] = useState('');
   const [editStatus, setEditStatus] = useState<string>('not_started');
+  const [editPdfPassword, setEditPdfPassword] = useState('');
 
   // Custom list modal state
   const [isListModalOpen, setIsListModalOpen] = useState(false);
@@ -92,6 +94,18 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
   const [selectedTgChatId, setSelectedTgChatId] = useState('');
   const [tgUploading, setTgUploading] = useState(false);
   const [tgUploadProgressText, setTgUploadProgressText] = useState('');
+  const [transcribingModId, setTranscribingModId] = useState<string | null>(null);
+  const [whisperBatchProgress, setWhisperBatchProgress] = useState<{ current: number; total: number } | null>(null);
+
+  useEffect(() => {
+    if (!window.api?.onWhisperBatchProgress) return;
+    const unsub = window.api.onWhisperBatchProgress((p) => {
+      if (p.moduleId === transcribingModId) {
+        setWhisperBatchProgress({ current: p.current, total: p.total });
+      }
+    });
+    return () => { unsub(); };
+  }, [transcribingModId]);
 
   const loadCourse = async () => {
     try {
@@ -103,6 +117,7 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
           setEditInstructor(res.course.instructor || '');
           setEditDescription(res.course.description || '');
           setEditStatus(res.course.status || 'not_started');
+          setEditPdfPassword(res.course.pdf_password || '');
         }
 
         // Intelligently collapse modules if course has more than 2 modules:
@@ -309,7 +324,8 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
         title: editTitle.trim(),
         instructor: editInstructor.trim() || undefined,
         description: editDescription.trim() || undefined,
-        status: editStatus as any
+        status: editStatus as any,
+        pdf_password: editPdfPassword.trim() || undefined
       });
       setIsEditModalOpen(false);
       toast.success('Informações do curso atualizadas!');
@@ -1023,6 +1039,39 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
                           </button>
                         )}
 
+                        <button
+                          type="button"
+                          disabled={transcribingModId !== null}
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            if (!window.api?.transcribeModule) return;
+                              setTranscribingModId(mod.id);
+                              setWhisperBatchProgress(null);
+                              try {
+                                const res = await window.api.transcribeModule(mod.id);
+                                toast.success(`Transcrição: ${res.transcribed} nova(s), ${res.skipped} já existentes, ${res.failed} falha(s).`, 'Whisper');
+                              } catch (err: any) {
+                                toast.error(err?.message || 'Erro ao transcrever módulo');
+                              } finally {
+                                setTranscribingModId(null);
+                                setWhisperBatchProgress(null);
+                              }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-background-elevated hover:bg-primary-600 disabled:opacity-50 text-slate-300 hover:text-white transition-colors flex items-center gap-1.5 text-xs font-semibold border border-border"
+                          title="Transcrever todas as aulas deste módulo em lote usando Whisper local"
+                        >
+                          {transcribingModId === mod.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-primary-400" />
+                          ) : (
+                            <Mic className="w-3.5 h-3.5 text-primary-400" />
+                          )}
+                          <span className="hidden md:inline">
+                            {transcribingModId === mod.id && whisperBatchProgress
+                              ? `${whisperBatchProgress.current}/${whisperBatchProgress.total}`
+                              : 'Transcrever'}
+                          </span>
+                        </button>
+
                         <div className="text-xs font-semibold text-slate-400 bg-background/60 px-2 py-0.5 rounded-md border border-border/40">
                           {lessons.length} {lessons.length === 1 ? 'aula' : 'aulas'}
                         </div>
@@ -1364,6 +1413,19 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Senha Padrão dos PDFs (Opcional)
+                </label>
+                <input
+                  type="password"
+                  value={editPdfPassword}
+                  onChange={(e) => setEditPdfPassword(e.target.value)}
+                  placeholder="Ex: CPF ou senha do portal para abrir apostilas protegidas"
+                  className="w-full bg-background border border-border text-xs text-slate-100 rounded-lg px-3 py-2 focus:outline-none focus:border-primary-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
                   Descrição ou Observações
                 </label>
                 <textarea
@@ -1535,6 +1597,18 @@ export const CourseDetails: React.FC<CourseDetailsProps> = ({
             )}
 
             <div className="flex justify-end gap-2 pt-2">
+              {tgUploading && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await window.api?.cancelTelegramUpload?.();
+                    setTgUploadProgressText('Cancelando envio após o arquivo atual...');
+                  }}
+                  className="px-4 py-2 rounded-lg bg-rose-600/20 hover:bg-rose-600 border border-rose-500/40 text-xs font-semibold text-rose-300 hover:text-white"
+                >
+                  Cancelar Envio
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setIsTgUploadOpen(false)}

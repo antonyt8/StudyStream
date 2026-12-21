@@ -41,6 +41,17 @@ export class AppLogger {
     return this.logDir;
   }
 
+  public getRecentLines(limit = 80): string[] {
+    if (!fs.existsSync(this.logPath)) return [];
+    try {
+      const content = fs.readFileSync(this.logPath, 'utf8');
+      const lines = content.split(/\r?\n/).filter(Boolean);
+      return lines.slice(-limit);
+    } catch {
+      return [];
+    }
+  }
+
   private write(level: LogLevel, message: string, context?: Record<string, unknown>): void {
     const entry = JSON.stringify({
       timestamp: new Date().toISOString(),

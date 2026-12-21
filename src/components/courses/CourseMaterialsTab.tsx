@@ -56,6 +56,44 @@ export const CourseMaterialsTab: React.FC<CourseMaterialsTabProps> = ({
   const [installingEngine, setInstallingEngine] = useState(false);
   const [unlockProgressText, setUnlockProgressText] = useState('');
   const [unlockResult, setUnlockResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [downloadingMaterials, setDownloadingMaterials] = useState(false);
+  const [materialsDlProgress, setMaterialsDlProgress] = useState<{ current: number; total: number } | null>(null);
+
+  useEffect(() => {
+    if (!downloadingMaterials || !window.api?.onMaterialsDownloadProgress) return;
+    const unsub = window.api.onMaterialsDownloadProgress((p) => {
+      if (p.courseId === courseId) {
+        setMaterialsDlProgress({ current: p.current, total: p.total });
+      }
+    });
+    return () => { unsub(); };
+  }, [downloadingMaterials, courseId]);
+
+  const hasRemoteMaterials = useMemo(
+    () => materials.some((m) => m.file_path && (m.file_path.startsWith('tg://') || /^[a-zA-Z0-9_-]+:/.test(m.file_path))),
+    [materials]
+  );
+
+  const handleDownloadAllMaterials = async () => {
+    if (!window.api?.startMaterialsDownload || downloadingMaterials) return;
+    setDownloadingMaterials(true);
+    try {
+      const res = await window.api.startMaterialsDownload(courseId);
+      if (res.downloadedCount > 0) {
+        toast.success(`${res.downloadedCount} material(is) baixado(s) para: ${res.outputDir}`, 'Materiais Offline');
+        onCourseUpdated?.();
+      } else if (res.failedCount > 0) {
+        toast.error(`Falha ao baixar ${res.failedCount} material(is). Verifique a conexão/logs.`);
+      } else {
+        toast.info('Todos os materiais já estão disponíveis localmente.');
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Erro ao baixar materiais');
+    } finally {
+      setDownloadingMaterials(false);
+      setMaterialsDlProgress(null);
+    }
+  };
 
   useEffect(() => {
     setPdfPassword(coursePdfPassword || '');
@@ -192,6 +230,28 @@ export const CourseMaterialsTab: React.FC<CourseMaterialsTabProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 justify-between md:justify-end">
+          {hasRemoteMaterials && (
+            <button
+              type="button"
+              disabled={downloadingMaterials}
+              onClick={handleDownloadAllMaterials}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-50 text-emerald-300 border border-emerald-500/30 text-xs font-semibold transition-colors"
+              title="Baixar todos os PDFs e materiais remotos deste curso para leitura offline"
+            >
+              {downloadingMaterials ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <DownloadCloud className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {downloadingMaterials
+                  ? materialsDlProgress
+                    ? `Baixando ${materialsDlProgress.current}/${materialsDlProgress.total}...`
+                    : 'Baixando...'
+                  : 'Baixar Materiais'}
+              </span>
+            </button>
+          )}
           {pdfCount > 0 && (
             <button
               type="button"
