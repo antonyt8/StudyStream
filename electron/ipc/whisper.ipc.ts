@@ -17,7 +17,11 @@ export function registerWhisperIpc(mainWindow?: BrowserWindow): void {
   });
 
   ipcMain.handle('whisper:transcribe-lesson', async (_, lessonId: string) => {
-    return whisper.transcribeLesson(lessonId);
+    return whisper.transcribeLesson(lessonId, (stage) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('whisper:lesson-progress', { lessonId, stage });
+      }
+    });
   });
 
   ipcMain.handle('whisper:search', async (_, courseId: string, query: string) => {

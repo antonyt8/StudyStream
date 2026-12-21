@@ -202,10 +202,18 @@ export class WhisperService {
     };
   }
 
-  private runProcess(bin: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+  private runProcess(
+    bin: string,
+    args: string[],
+    extraEnv?: Record<string, string>
+  ): Promise<{ code: number; stdout: string; stderr: string }> {
     return new Promise((resolve, reject) => {
       const needsShell = process.platform === 'win32' && (bin.toLowerCase().endsWith('.cmd') || bin.toLowerCase().endsWith('.bat'));
-      const child = spawn(bin, args, { windowsHide: true, shell: needsShell });
+      const child = spawn(bin, args, {
+        windowsHide: true,
+        shell: needsShell,
+        env: extraEnv ? { ...process.env, ...extraEnv } : process.env
+      });
       let stdout = '';
       let stderr = '';
       child.stdout?.on('data', (d) => (stdout += d.toString()));
@@ -257,7 +265,10 @@ export class WhisperService {
     };
   }
 
-  public async transcribeLesson(lessonId: string): Promise<LessonTranscript> {
+  public async transcribeLesson(
+    lessonId: string,
+    onStage?: (stage: string) => void
+  ): Promise<LessonTranscript> {
     const status = this.getStatus();
     if (!status.available || !status.whisperPath || !status.ffmpegPath) {
       throw new Error(status.message);
@@ -281,7 +292,14 @@ export class WhisperService {
     const outPrefix = path.join(tmpDir, 'transcript');
 
     try {
+      this.logger.info('[Whisper] Iniciando transcrição', {
+        lessonId,
+        whisperPath: status.whisperPath,
+        ffmpegPath: status.ffmpegPath
+      });
+
       if (!inputMediaPath && source.source_type === 'gdrive' && lesson.remote_path) {
+        onStage?.('Baixando vídeo do Google Drive...');
         const rclonePath = settings.rclonePath || 'rclone';
         const tempVideo = path.join(tmpDir, path.basename(lesson.remote_path) || 'lesson.mp4');
         await this.rclone.copyFileTo(rclonePath, lesson.remote_path, tempVideo);
@@ -289,8 +307,11 @@ export class WhisperService {
       } else if (!inputMediaPath && (source.source_type === 'telegram' || lesson.remote_path?.startsWith('tg://')) && lesson.remote_path) {
         const match = lesson.remote_path.match(/^tg:\/\/([^/]+)\/(\d+)$/);
         if (match) {
+          onStage?.('Baixando vídeo do Telegram...');
           const tempVideo = path.join(tmpDir, 'lesson_tg.mp4');
-          await this.telegram.downloadMessage(match[1], Number(match[2]), tempVideo, () => {});
+          await this.telegram.downloadMessage(match[1], Number(match[2]), tempVideo, (pct) => {
+            onStage?.(`Baixando vídeo (${pct}%)...`);
+          });
           inputMediaPath = tempVideo;
         }
       }
@@ -299,17 +320,25 @@ export class WhisperService {
         throw new Error('Arquivo de vídeo não acessível localmente ou via Rclone.');
       }
 
+      const ffmpegDir = path.dirname(status.ffmpegPath);
+      const extraEnv = {
+        PATH: `${ffmpegDir}${path.delimiter}${process.env.PATH || ''}`,
+        PYTHONIOENCODING: 'utf-8'
+      };
+
       // 1. Extract 16kHz mono WAV using FFmpeg
-      const ffRes = await this.runProcess(status.ffmpegPath, [
-        '-y', '-i', inputMediaPath,
-        '-vn', '-acodec', 'pcm_s16le', '-ar', '16000', '-ac', '1',
-        wavPath
-      ]);
+      onStage?.('Extraindo áudio (FFmpeg)...');
+      const ffRes = await this.runProcess(
+        status.ffmpegPath,
+        ['-y', '-i', inputMediaPath, '-vn', '-acodec', 'pcm_s16le', '-ar', '16000', '-ac', '1', wavPath],
+        extraEnv
+      );
       if (ffRes.code !== 0 || !fs.existsSync(wavPath)) {
         throw new Error(`FFmpeg falhou ao extrair áudio: ${ffRes.stderr.slice(-300)}`);
       }
 
       // 2. Run Whisper (supports whisper.cpp CLI or python openai-whisper CLI)
+      onStage?.('Transcrevendo com Whisper...');
       const isWhisperCpp = path.basename(status.whisperPath).toLowerCase().includes('whisper-cli') ||
         path.basename(status.whisperPath).toLowerCase().includes('main');
 
@@ -319,37 +348,45 @@ export class WhisperService {
         if (!modelPath || !fs.existsSync(modelPath)) {
           throw new Error('Configure ou baixe o modelo GGML do Whisper (ggml-base.bin) em Configurações.');
         }
-        const wRes = await this.runProcess(status.whisperPath, [
-          '-m', modelPath,
-          '-f', wavPath,
-          '-l', 'pt',
-          '-ovtt',
-          '-of', outPrefix
-        ]);
+        const wRes = await this.runProcess(
+          status.whisperPath,
+          ['-m', modelPath, '-f', wavPath, '-l', 'pt', '-ovtt', '-of', outPrefix],
+          extraEnv
+        );
         if (wRes.code !== 0) {
           throw new Error(`Whisper.cpp falhou: ${wRes.stderr.slice(-300)}`);
         }
       } else if (status.whisperPath.endsWith('::module')) {
         const pyExe = status.whisperPath.slice(0, -'::module'.length);
-        const wRes = await this.runProcess(pyExe, [
-          '-m', 'whisper',
-          wavPath,
-          '--language', 'Portuguese',
-          '--model', 'base',
-          '--output_format', 'vtt',
-          '--output_dir', tmpDir
-        ]);
+        const wRes = await this.runProcess(
+          pyExe,
+          [
+            '-m', 'whisper',
+            wavPath,
+            '--language', 'Portuguese',
+            '--model', 'base',
+            '--fp16', 'False',
+            '--output_format', 'vtt',
+            '--output_dir', tmpDir
+          ],
+          extraEnv
+        );
         if (wRes.code !== 0) {
           throw new Error(`Python Whisper falhou: ${wRes.stderr.slice(-300)}`);
         }
       } else {
-        const wRes = await this.runProcess(status.whisperPath, [
-          wavPath,
-          '--language', 'Portuguese',
-          '--model', 'base',
-          '--output_format', 'vtt',
-          '--output_dir', tmpDir
-        ]);
+        const wRes = await this.runProcess(
+          status.whisperPath,
+          [
+            wavPath,
+            '--language', 'Portuguese',
+            '--model', 'base',
+            '--fp16', 'False',
+            '--output_format', 'vtt',
+            '--output_dir', tmpDir
+          ],
+          extraEnv
+        );
         if (wRes.code !== 0) {
           throw new Error(`Whisper CLI falhou: ${wRes.stderr.slice(-300)}`);
         }

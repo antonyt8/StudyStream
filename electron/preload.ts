@@ -181,6 +181,11 @@ const api = {
   getWhisperStatus: () => ipcRenderer.invoke('whisper:status'),
   getLessonTranscript: (lessonId: string) => ipcRenderer.invoke('whisper:get-transcript', lessonId),
   transcribeLesson: (lessonId: string) => ipcRenderer.invoke('whisper:transcribe-lesson', lessonId),
+  onWhisperLessonProgress: (callback: (data: { lessonId: string; stage: string }) => void) => {
+    const handler = (_: any, data: any) => callback(data);
+    ipcRenderer.on('whisper:lesson-progress', handler);
+    return () => ipcRenderer.removeListener('whisper:lesson-progress', handler);
+  },
   searchTranscripts: (courseId: string, query: string) => ipcRenderer.invoke('whisper:search', courseId, query),
   downloadWhisperModel: () => ipcRenderer.invoke('whisper:download-model'),
   installFfmpegWinget: () => ipcRenderer.invoke('whisper:install-ffmpeg'),

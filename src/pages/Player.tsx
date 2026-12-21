@@ -135,7 +135,18 @@ export const Player: React.FC<PlayerProps> = ({
   const [transcriptSegments, setTranscriptSegments] = useState<TranscriptSegment[]>([]);
   const [transcriptSearch, setTranscriptSearch] = useState<string>('');
   const [transcribing, setTranscribing] = useState<boolean>(false);
+  const [transcriptStage, setTranscriptStage] = useState<string>('Transcrevendo áudio...');
   const [transcriptError, setTranscriptError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!transcribing || !window.api?.onWhisperLessonProgress) return;
+    const unsub = window.api.onWhisperLessonProgress((p) => {
+      if (p.lessonId === lessonId) {
+        setTranscriptStage(p.stage);
+      }
+    });
+    return () => { unsub(); };
+  }, [transcribing, lessonId]);
   const [aiBusy, setAiBusy] = useState<'summary' | 'cards' | 'quiz' | null>(null);
   const [aiSummary, setAiSummary] = useState<string | null>(null);
   const [aiQuiz, setAiQuiz] = useState<Array<{ question: string; options: string[]; correctIndex: number }>>([]);
@@ -1966,7 +1977,7 @@ export const Player: React.FC<PlayerProps> = ({
                     {transcribing ? (
                       <>
                         <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Transcrevendo áudio...</span>
+                        <span>{transcriptStage}</span>
                       </>
                     ) : (
                       <>
